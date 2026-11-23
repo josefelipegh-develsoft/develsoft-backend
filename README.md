@@ -1,61 +1,83 @@
-# 🚀 Getting started with Strapi
+# Órdenes Develsoft
 
-Strapi comes with a full featured [Command Line Interface](https://docs.strapi.io/dev-docs/cli) (CLI) which lets you scaffold and manage your project in seconds.
+NestJS, PostgreSQL 16 y un worker independiente. Al confirmar se guarda la orden y se encolan ambos correos en una transacción. Los importes y condiciones proceden de src/catalog.ts, copiado del catálogo de Develsoft_Web. Para cambiar la oferta, revisar ambos catálogos conjuntamente.
 
-### `develop`
+## Arranque y actualización
 
-Start your Strapi application with autoReload enabled. [Learn more](https://docs.strapi.io/dev-docs/cli#strapi-develop)
+Requiere Docker Compose. Copiar .env.example a .env, restringir permisos con chmod 600 y ajustar los valores. En desarrollo el transporte test escribe cada mensaje en /tmp/<id del trabajo>.json dentro del worker. En la rig usar MAIL_TRANSPORT=resend, RESEND_API_KEY, MAIL_FROM de un dominio verificado y TEAM_EMAIL real. Generar MAIL_KEY con openssl rand -hex 32 y dos secretos independientes para AGENT_SECRET y TEAM_SECRET. Custodiar MAIL_KEY junto con las claves de recuperación. Definir PGUSER, PGPASSWORD y PGDATABASE antes de inicializar el volumen. PGHOST es postgres.
 
-```
-npm run develop
-# or
-yarn develop
-```
-
-### `start`
-
-Start your Strapi application with autoReload disabled. [Learn more](https://docs.strapi.io/dev-docs/cli#strapi-start)
-
-```
-npm run start
-# or
-yarn start
+```sh
+docker compose build migrate
+docker compose up -d --wait postgres
+docker compose run --rm migrate
+docker compose up -d api worker
+docker compose ps
 ```
 
-### `build`
+Para actualizar, respaldar primero, detener api y worker, actualizar el checkout y repetir los comandos. Las migraciones ya aplicadas se omiten. PostgreSQL usa un volumen persistente sin puerto publicado. La API local escucha en 127.0.0.1:3000. Para la rig, apuntar DNS de API_DOMAIN al proxy y permitir TCP 80 y 443. Levantar Caddy con docker compose --profile https up -d proxy. Con un proxy instalado en el host, usar 127.0.0.1:3000 como upstream. WEB_ORIGIN es el origen exacto de la web y PANEL_URL la página que canjea el fragmento privado. Validar desde fuera de la rig DNS, NAT, certificado, reinicio del host y entrega real a ambas bandejas.
 
-Build your admin panel. [Learn more](https://docs.strapi.io/dev-docs/cli#strapi-build)
+## Contrato
 
-```
-npm run build
-# or
-yarn build
-```
+El servidor del agente usa Authorization: Bearer AGENT_SECRET en PUT /internal/agent/sessions/{sesión}/context. Ejemplo de cuerpo:
 
-## ⚙️ Deployment
-
-Strapi gives you many possible deployment options for your project including [Strapi Cloud](https://cloud.strapi.io). Browse the [deployment section of the documentation](https://docs.strapi.io/dev-docs/deployment) to find the best solution for your use case.
-
-```
-yarn strapi deploy
+```json
+{"shared":{"oferta":"Café","audiencia":"Restaurantes","ventaActual":"WhatsApp","mejoras":"Catálogo","productos":"Café molido","acuerdos":"Revisar fotos","preguntas":"¿Hay fotos nuevas?"},"internal":"Preparar opciones"}
 ```
 
-## 📚 Learn more
+Guardar contextRef de la respuesta. En **Confirmar orden**, POST /orders recibe {"email":"cliente@example.com","planId":"pro"} con Idempotency-Key único por confirmación. Desde el agente añadir contextRef al cuerpo y enviar desde el servidor la credencial del agente y X-Agent-Session obtenido de la sesión autenticada. Desde pricing se omiten esos tres valores. Mantener la clave ante doble clic, desconexión o reintento. Datos inválidos producen 400 y cambios de datos con la misma clave producen 409.
 
-- [Resource center](https://strapi.io/resource-center) - Strapi resource center.
-- [Strapi documentation](https://docs.strapi.io) - Official Strapi documentation.
-- [Strapi tutorials](https://strapi.io/tutorials) - List of tutorials made by the core team and the community.
-- [Strapi blog](https://strapi.io/blog) - Official Strapi blog containing articles made by the Strapi team and the community.
-- [Changelog](https://strapi.io/changelog) - Find out about the Strapi product updates, new features and general improvements.
+Ejemplo abreviado de respuesta para **Orden registrada**:
 
-Feel free to check out the [Strapi GitHub repository](https://github.com/strapi/strapi). Your feedback and contributions are welcome!
+```json
+{"reference":"6bff1550-e024-4717-8707-32684e9e6a90","createdAt":"2026-11-23T12:00:00Z","conditions":{"id":"pro","currency":"USD","implementationCents":390000,"monthlyCents":18000,"productos":3},"status":"Pendiente de reunión de descubrimiento","clientEmailStatus":"pending"}
+```
 
-## ✨ Community
+Repetir la confirmación idéntica para refrescar clientEmailStatus. pending incluye reintentos, sent indica aceptación por el transporte y review requiere conciliación manual con Resend. Consultar jobs por id, que también es la clave de idempotencia del proveedor. Tras 23 horas desde el primer intento los envíos dudosos se apartan para evitar duplicados.
 
-- [Discord](https://discord.strapi.io) - Come chat with the Strapi community including the core team.
-- [Forum](https://forum.strapi.io/) - Place to discuss, ask questions and find answers, show your Strapi project and get feedback or just talk with other Community members.
-- [Awesome Strapi](https://github.com/strapi/awesome-strapi) - A curated list of awesome things related to Strapi.
+POST /access-links recibe {"identifier":"correo o referencia"} y responde 202. El botón abre PANEL_URL#token=... . El panel retira el fragmento de la barra y envía el token por POST /access-sessions con {"token":"..."}. Usar el token de sesión devuelto como Bearer para GET /projects y GET /projects/{reference}. Ambos tokens vencen a las 24 horas y el de correo es de un uso. Un enlace solicitado por correo incluye sus órdenes. Ejemplo abreviado del panel:
 
----
+```json
+{"reference":"6bff1550-e024-4717-8707-32684e9e6a90","plan":"Pro","conditions":{"productos":3},"summary":{"oferta":"Café"},"stage":"Descubrimiento","detail":"Pendiente de reunión","actor":"Develsoft","nextStep":"Coordinar reunión de descubrimiento","updatedAt":"2026-11-23T12:00:00Z","history":[{"created":"2026-11-23T12:00:00Z","data":{"title":"Orden registrada"}}]}
+```
 
-<sub>🤫 Psst! [Strapi is hiring](https://strapi.io/careers).</sub>
+POST /internal/orders/{reference}/events requiere Bearer TEAM_SECRET. Enviar title, stage, detail, nextStep, actor y visible. Opcionales: product y cycle numerados desde 1 y approval (pendiente, aprobado o cambios solicitados). Las etapas admitidas son Descubrimiento, Preparación, Producción y revisión, Lanzamiento y Operación mensual. Los avances privados solo se almacenan en el historial interno.
+
+## Verificación local
+
+En un entorno dedicado con .env de ejemplo y Node 24:
+
+```sh
+export TEST_FAIL_KIND=team
+docker compose up -d --force-recreate worker
+node --env-file=.env tests/integration.mjs
+unset TEST_FAIL_KIND
+set -a
+. ./.env
+set +a
+sh tests/restore.sh
+```
+
+La prueba genera órdenes y reinicia servicios. La restauración compara contenido de las tablas en una base temporal, que luego elimina. Ejecutarla sin tráfico concurrente.
+
+## Respaldo y recuperación
+
+Cargar PGUSER y PGDATABASE desde el entorno. Conservar también la configuración y MAIL_KEY en un almacén de secretos separado. Programar copias periódicas fuera de la rig y comprobar su restauración.
+
+```sh
+umask 077
+mkdir -p backups
+docker compose exec -T postgres pg_dump -U "$PGUSER" -Fc "$PGDATABASE" > backups/orders.dump
+age -r "$BACKUP_AGE_RECIPIENT" -o backups/orders.dump.age backups/orders.dump
+scp backups/orders.dump.age "$BACKUP_SSH_DEST/"
+```
+
+BACKUP_AGE_RECIPIENT es la clave pública del custodio y BACKUP_SSH_DEST el destino remoto. Usar nombres fechados para copias sucesivas. Para recuperar desde una copia externa, descifrar con age -d -i y restaurar en una base nueva:
+
+```sh
+docker compose exec -T postgres createdb -U "$PGUSER" orders_restored
+docker compose exec -T postgres pg_restore --exit-on-error -U "$PGUSER" -d orders_restored < backups/orders.dump
+```
+
+Validar las órdenes antes de cambiar PGDATABASE y recrear los servicios. Durante una recuperación real, conciliar trabajos pendientes con Resend antes de iniciar el worker para evitar reenviar correos aceptados después del respaldo.
+
+La API confía en un único salto de proxy para limitar solicitudes por IP. El proxy frente a la API debe establecer la dirección del cliente en X-Forwarded-For y la API debe conservar su publicación restringida a loopback.
