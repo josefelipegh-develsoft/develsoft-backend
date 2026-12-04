@@ -1,0 +1,4 @@
+api.develsoft.dev {
+  tls /etc/letsencrypt/live/api.develsoft.dev/fullchain.pem /etc/letsencrypt/live/api.develsoft.dev/privkey.pem
+  reverse_proxy api:3000
+}

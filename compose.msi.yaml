@@ -1,0 +1,10 @@
+services:
+  proxy:
+    volumes:
+      - ./msi.Caddyfile:/etc/caddy/Caddyfile:ro
+      - letsencrypt:/etc/letsencrypt:ro
+
+volumes:
+  letsencrypt:
+    external: true
+    name: develsoft-letsencrypt
