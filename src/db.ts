@@ -7,7 +7,9 @@ import {
   randomUUID,
 } from "node:crypto";
 export const db = new Pool();
-db.on("error", (error) => console.error("PostgreSQL idle connection:", error.message));
+db.on("error", (error) =>
+  console.error("PostgreSQL idle connection:", error.message),
+);
 export async function tx<T>(work: (c: PoolClient) => Promise<T>) {
   const c = await db.connect();
   try {
@@ -56,12 +58,8 @@ export async function mail(
   ref: string,
   kind: string,
   to: string,
-  subject: string,
-  body: string,
-  link?: string,
+  message: { subject: string; text: string; html: string },
 ) {
-  const escape = (s: string) =>
-    s.replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
   await c.query(
     "INSERT INTO jobs(id,ref,kind,recipient,payload) VALUES($1,$2,$3,$4,$5)",
     [
@@ -72,17 +70,7 @@ export async function mail(
       seal({
         from: env("MAIL_FROM"),
         to,
-        subject,
-        text: body + (link ? "\nVer mi proyecto: " + link : ""),
-        html:
-          "<pre>" +
-          escape(body) +
-          "</pre>" +
-          (link
-            ? '<a style="background:#123;color:white;padding:12px" href="' +
-              escape(link) +
-              '">Ver mi proyecto</a>'
-            : ""),
+        ...message,
       }),
     ],
   );

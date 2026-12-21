@@ -20,7 +20,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import isEmail from "validator/lib/isEmail";
 import isUUID from "validator/lib/isUUID";
 import { db, tx, env, hash, token, mail } from "./db";
-import { orderDetails, orderTerms } from "./catalog";
+import { orderTerms } from "./catalog";
+import { accessEmail, clientEmail, teamEmail } from "./order-emails";
 const bad = () => {
   throw new BadRequestException();
 };
@@ -95,10 +96,13 @@ class Api {
     @Headers("x-agent-session") session: string,
     @Body() b: any,
   ) {
-    const email = String(b?.email || "").trim().toLowerCase();
+    const email = String(b?.email || "")
+      .trim()
+      .toLowerCase();
     const terms = orderTerms(b?.planId, b?.vitrinas);
     // Los planes retirados solo admiten reintentos de órdenes ya registradas.
-    const legacy = (b?.planId === "max" || b?.planId === "ultra") &&
+    const legacy =
+      (b?.planId === "max" || b?.planId === "ultra") &&
       b.vitrinas === undefined;
     if (!k || k.length > 200 || !isEmail(email) || (!terms && !legacy))
       throw new BadRequestException();
@@ -146,35 +150,15 @@ class Api {
           "INSERT INTO events(ref,visible,data) VALUES($1,true,$2)",
           [ref, initial],
         );
-        const details = orderDetails(ref, terms);
-        const shared = Object.entries(snapshot?.shared || {})
-          .map(([k, v]) => k + ": " + v)
-          .join("\n");
-        await mail(
-          c,
-          ref,
-          "client",
-          email,
-          "Tu orden de Develsoft",
-          details +
-            shared +
-            "\nDevelsoft coordinará la reunión de descubrimiento. El cobro se realiza en esa reunión si decides avanzar.",
-          link(await token(c, [ref], "link")),
-        );
+        const order = { ref, terms, shared: snapshot?.shared };
+        const projectLink = link(await token(c, [ref], "link"));
+        await mail(c, ref, "client", email, clientEmail(order, projectLink));
         await mail(
           c,
           ref,
           "team",
           env("TEAM_EMAIL"),
-          "Preparar reunión de descubrimiento",
-          details +
-            email +
-            "\n" +
-            JSON.stringify(terms, null, 2) +
-            "\n" +
-            shared +
-            "\nObservaciones internas: " +
-            (snapshot?.internal || "Sin diagnóstico"),
+          teamEmail(order, email, snapshot?.internal),
         );
       }
       const status = (
@@ -219,13 +203,13 @@ class Api {
           rows[0].ref,
           "access",
           rows[0].email,
-          "Acceso a tus proyectos",
-          "Consulta el seguimiento de tu proyecto.",
-          link(
-            await token(
-              c,
-              rows.map((x) => x.ref),
-              "link",
+          accessEmail(
+            link(
+              await token(
+                c,
+                rows.map((x) => x.ref),
+                "link",
+              ),
             ),
           ),
         );
