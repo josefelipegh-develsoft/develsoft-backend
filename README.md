@@ -19,15 +19,15 @@ git pull --ff-only origin main
 .\deploy.ps1
 ```
 
-Requiere Git con acceso al repositorio, PowerShell 5.1 o superior, Docker Compose con `--wait`, el archivo `.env` del servidor, PostgreSQL en ejecución en el mismo proyecto de Compose y el volumen externo `develsoft-letsencrypt` con los certificados de `api.develsoft.dev`. Mantén la carpeta y el nombre de proyecto de la instalación original. Para la primera instalación consulta la sección siguiente.
+Requiere Git con acceso al repositorio, PowerShell 5.1 o superior, Docker Compose con `--wait`, el archivo `.env` del servidor, un contenedor PostgreSQL existente en el proyecto de producción y el volumen externo `develsoft-letsencrypt` con los certificados de `api.develsoft.dev`. El script fija el proyecto `develsoft-orders-prod` en todas las llamadas a Compose, incluso si la carpeta se llama `backend`. Si PostgreSQL está detenido, inicia el contenedor existente y espera a que esté disponible. Si falta el contenedor, detiene el despliegue sin crear otra base. Para la primera instalación consulta la sección siguiente.
 
 El script evita despliegues simultáneos, comprueba la rama y los cambios locales y actualiza `main` solo si puede avanzar sin crear una fusión. Usa `compose.yaml`, `compose.msi.yaml` y el perfil `https`. Valida Caddy, construye la imagen y verifica una copia de la base en `backups/orders-*.dump` antes de detener la API y el worker. La copia corresponde al momento en que se ejecutó el respaldo. Contiene datos privados, así que protege esa carpeta y conserva también una copia cifrada fuera del servidor. El script no elimina copias antiguas.
 
 Habrá una interrupción breve para ejecutar las migraciones y recrear la API y el worker. Si falla la migración transaccional, el script intenta volver a iniciar los contenedores anteriores. Una vez aplicadas las migraciones, evita revertir automáticamente el esquema o restaurar datos. Si falla el arranque, revisa los registros antes de reintentar.
 
 ```powershell
-docker compose -f compose.yaml -f compose.msi.yaml --profile https ps -a
-docker compose -f compose.yaml -f compose.msi.yaml --profile https logs --tail 80 api worker proxy
+docker compose -p develsoft-orders-prod -f compose.yaml -f compose.msi.yaml --profile https ps -a
+docker compose -p develsoft-orders-prod -f compose.yaml -f compose.msi.yaml --profile https logs --tail 80 api worker proxy
 Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health/ready'
 ```
 
@@ -130,7 +130,7 @@ La prueba genera órdenes y reinicia servicios. La restauración compara conteni
 
 ## Respaldo y recuperación
 
-Cargar PGUSER y PGDATABASE desde el entorno. Conservar también la configuración y MAIL_KEY en un almacén de secretos separado. Programar copias periódicas fuera de la rig y comprobar su restauración.
+En la MSI, usa `docker compose -p develsoft-orders-prod` en los comandos de esta sección. Cargar PGUSER y PGDATABASE desde el entorno. Conservar también la configuración y MAIL_KEY en un almacén de secretos separado. Programar copias periódicas fuera de la rig y comprobar su restauración.
 
 ```sh
 umask 077
