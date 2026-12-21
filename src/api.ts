@@ -20,7 +20,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import isEmail from "validator/lib/isEmail";
 import isUUID from "validator/lib/isUUID";
 import { db, tx, env, hash, token, mail } from "./db";
-import { plans } from "./catalog";
+import { orderDetails, orderTerms } from "./catalog";
 const bad = () => {
   throw new BadRequestException();
 };
@@ -95,11 +95,12 @@ class Api {
     @Headers("x-agent-session") session: string,
     @Body() b: any,
   ) {
-    const email = String(b?.email || "")
-        .trim()
-        .toLowerCase(),
-      plan = plans.find((p) => p.id === b?.planId);
-    if (!k || k.length > 200 || !isEmail(email) || !plan)
+    const email = String(b?.email || "").trim().toLowerCase();
+    const terms = orderTerms(b?.planId, b?.vitrinas);
+    // Los planes retirados solo admiten reintentos de órdenes ya registradas.
+    const legacy = (b?.planId === "max" || b?.planId === "ultra") &&
+      b.vitrinas === undefined;
+    if (!k || k.length > 200 || !isEmail(email) || (!terms && !legacy))
       throw new BadRequestException();
     if (b.contextRef) {
       auth(h, "AGENT_SECRET");
@@ -108,9 +109,11 @@ class Api {
     const fingerprint = hash(
       JSON.stringify([
         email,
-        plan.id,
+        b.planId,
         b.contextRef || null,
         b.contextRef ? session : null,
+        // Conservar las huellas anteriores de Pro y de los planes retirados.
+        ...(terms?.id === "ecommerce" ? [terms.vitrinas] : []),
       ]),
     );
     return tx(async (c) => {
@@ -121,13 +124,8 @@ class Api {
         .rows[0];
       if (row && row.fingerprint !== fingerprint) throw new ConflictException();
       if (!row) {
-        const ref = randomUUID(),
-          terms = {
-            ...plan,
-            currency: "USD",
-            implementationCents: plan.implementacion * 100,
-            monthlyCents: plan.mensualidad * 100,
-          };
+        if (!terms) throw new BadRequestException();
+        const ref = randomUUID();
         let snapshot = null;
         if (b.contextRef) {
           snapshot = (
@@ -148,22 +146,7 @@ class Api {
           "INSERT INTO events(ref,visible,data) VALUES($1,true,$2)",
           [ref, initial],
         );
-        const details =
-          "Orden " +
-          ref +
-          " · Plan " +
-          plan.nombre +
-          "\nImplementación: USD " +
-          plan.implementacion +
-          " · Mensualidad: USD " +
-          plan.mensualidad +
-          "\n" +
-          plan.escenas.total +
-          " escenas, hasta " +
-          plan.productos +
-          " productos. " +
-          plan.ciclos +
-          ".\n";
+        const details = orderDetails(ref, terms);
         const shared = Object.entries(snapshot?.shared || {})
           .map(([k, v]) => k + ": " + v)
           .join("\n");
@@ -329,11 +312,12 @@ class Api {
         product > order.terms.productos)
     )
       bad();
+    const cycles: Record<string, number> = { pro: 1, max: 2, ultra: 4 };
     if (
       cycle !== undefined &&
       (!Number.isInteger(cycle) ||
         cycle < 1 ||
-        cycle > { pro: 1, max: 2, ultra: 4 }[order.terms.id as "pro"])
+        cycle > (cycles[order.terms.id] ?? 0))
     )
       bad();
     if (

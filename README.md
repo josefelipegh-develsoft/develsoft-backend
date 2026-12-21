@@ -26,7 +26,45 @@ El servidor del agente usa Authorization: Bearer AGENT_SECRET en PUT /internal/a
 
 Guardar contextRef de la respuesta. En **Confirmar orden**, POST /orders recibe {"email":"cliente@example.com","planId":"pro"} con Idempotency-Key único por confirmación. Desde el agente añadir contextRef al cuerpo y enviar desde el servidor la credencial del agente y X-Agent-Session obtenido de la sesión autenticada. Desde pricing se omiten esos tres valores. Mantener la clave ante doble clic, desconexión o reintento. Datos inválidos producen 400 y cambios de datos con la misma clave producen 409.
 
-Ejemplo abreviado de respuesta para **Orden registrada**:
+### Ecommerce Inmersiva
+
+Enviar `POST /orders` con `Idempotency-Key` y el mismo mecanismo opcional de contexto del agente que para Pro.
+
+```json
+{"email":"cliente@example.com","planId":"ecommerce","vitrinas":5}
+```
+
+- `vitrinas` es el **total** de vitrinas de la tienda. Es obligatorio para Ecommerce, debe ser un número entero desde 3 y se omite para Pro. Se rechazan textos, fracciones y cantidades cuyo total en centavos exceda la precisión entera segura.
+- La implementación base de USD 4.900 incluye 3 vitrinas. Cada vitrina adicional suma USD 450 una sola vez. Cada vitrina admite hasta 15 productos. La operación mensual se mantiene en USD 250.
+- El servidor calcula los importes y la capacidad e ignora precios, descuentos y totales enviados por el cliente. Registrar la orden inicia Descubrimiento sin efectuar ningún cobro.
+- Un reintento idéntico devuelve la misma referencia con las condiciones guardadas, sin duplicar los correos. Cambiar la cantidad con la misma clave devuelve 409. Una nueva confirmación requiere otra clave.
+- Se mantienen las órdenes anteriores de Max y Ultra para consulta y reintentos idénticos. Ya no se crean órdenes nuevas de esos planes.
+
+Ejemplo abreviado de las condiciones guardadas en `orders.terms` y devueltas en `conditions` al registrar y al consultar `GET /projects/{reference}`. Los importes se expresan en USD salvo los campos terminados en `Cents`.
+
+```json
+{
+  "id": "ecommerce",
+  "nombre": "Ecommerce Inmersiva",
+  "currency": "USD",
+  "vitrinas": 5,
+  "vitrinasIncluidas": 3,
+  "vitrinasAdicionales": 2,
+  "productosPorVitrina": 15,
+  "productos": 75,
+  "implementacionBase": 4900,
+  "precioVitrinaAdicional": 450,
+  "costoAdicional": 900,
+  "implementacion": 5800,
+  "mensualidad": 250,
+  "implementationCents": 580000,
+  "monthlyCents": 25000
+}
+```
+
+### Confirmación y seguimiento
+
+Ejemplo abreviado de **Orden registrada** para Pro
 
 ```json
 {"reference":"6bff1550-e024-4717-8707-32684e9e6a90","createdAt":"2026-11-23T12:00:00Z","conditions":{"id":"pro","currency":"USD","implementationCents":390000,"monthlyCents":18000,"productos":3},"status":"Pendiente de reunión de descubrimiento","clientEmailStatus":"pending"}
@@ -40,7 +78,7 @@ POST /access-links recibe {"identifier":"correo o referencia"} y responde 202. E
 {"reference":"6bff1550-e024-4717-8707-32684e9e6a90","plan":"Pro","conditions":{"productos":3},"summary":{"oferta":"Café"},"stage":"Descubrimiento","detail":"Pendiente de reunión","actor":"Develsoft","nextStep":"Coordinar reunión de descubrimiento","updatedAt":"2026-11-23T12:00:00Z","history":[{"created":"2026-11-23T12:00:00Z","data":{"title":"Orden registrada"}}]}
 ```
 
-POST /internal/orders/{reference}/events requiere Bearer TEAM_SECRET. Enviar title, stage, detail, nextStep, actor y visible. Opcionales: product y cycle numerados desde 1 y approval (pendiente, aprobado o cambios solicitados). Las etapas admitidas son Descubrimiento, Preparación, Producción y revisión, Lanzamiento y Operación mensual. Los avances privados solo se almacenan en el historial interno.
+POST /internal/orders/{reference}/events requiere Bearer TEAM_SECRET. Enviar title, stage, detail, nextStep, actor y visible. Opcionales: product y cycle numerados desde 1 y approval (pendiente, aprobado o cambios solicitados). Para Ecommerce, product admite valores hasta la capacidad de la tienda y se omite cycle. Las etapas admitidas son Descubrimiento, Preparación, Producción y revisión, Lanzamiento y Operación mensual. Los avances privados solo se almacenan en el historial interno.
 
 ## Verificación local
 
