@@ -2,8 +2,11 @@
 # Invocado desde deploy.ps1 con la raíz del repositorio como directorio actual.
 $ErrorActionPreference = 'Stop'
 
+# El directorio de la MSI se llama backend. El proyecto de órdenes tiene otro nombre.
+$msiProject = 'develsoft-orders-prod'
+
 function Invoke-DevelsoftCompose {
-    & docker compose --env-file .env -f compose.yaml -f compose.msi.yaml --profile https @args
+    & docker compose --project-name $msiProject --env-file .env -f compose.yaml -f compose.msi.yaml --profile https @args
     if ($LASTEXITCODE -ne 0) {
         throw "Falló Docker Compose ($($args[0]), código $LASTEXITCODE)."
     }
@@ -27,10 +30,16 @@ function Backup-DevelsoftOrders {
     }
 }
 
-Write-Host 'Validando PostgreSQL y el certificado de la MSI...'
+Write-Host "Validando PostgreSQL y el certificado de la MSI en $msiProject..."
 Invoke-DevelsoftCompose config --quiet
-if (-not (Invoke-DevelsoftCompose ps -q postgres)) {
-    throw 'No se encontró PostgreSQL en ejecución. Revisa el proyecto de Docker Compose de la MSI.'
+$postgresIds = @(Invoke-DevelsoftCompose ps --all --quiet postgres)
+if ($postgresIds.Count -ne 1) {
+    & docker compose ls --all | Out-Host
+    throw "Se esperaba un único contenedor postgres en $msiProject. Revisa docker compose -p $msiProject ps -a. No se creará otra base."
+}
+if (-not (Invoke-DevelsoftCompose ps --quiet postgres)) {
+    Write-Host 'Iniciando el contenedor existente de PostgreSQL...'
+    Invoke-DevelsoftCompose start --wait --wait-timeout 120 postgres
 }
 Invoke-DevelsoftCompose exec -T postgres sh -ec 'export PGUSER=$POSTGRES_USER PGDATABASE=$POSTGRES_DB; pg_isready'
 Invoke-DevelsoftCompose run --rm -T --no-deps proxy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
