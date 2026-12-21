@@ -2,6 +2,37 @@
 
 NestJS, PostgreSQL 16 y un worker independiente. Al confirmar se guarda la orden y se encolan ambos correos en una transacción. Los importes y condiciones proceden de src/catalog.ts, copiado del catálogo de Develsoft_Web. Para cambiar la oferta, revisar ambos catálogos conjuntamente.
 
+## Despliegue en la MSI con Windows
+
+Para actualizar una instalación existente, abre PowerShell en la raíz de este repositorio y ejecuta el siguiente comando.
+
+```powershell
+.\deploy.ps1
+```
+
+La primera vez, después de integrar el script en GitHub, descarga los archivos del despliegue. Si `git status` muestra cambios locales, revísalos antes de cambiar de rama.
+
+```powershell
+git status
+git switch main
+git pull --ff-only origin main
+.\deploy.ps1
+```
+
+Requiere Git con acceso al repositorio, PowerShell 5.1 o superior, Docker Compose con `--wait`, el archivo `.env` del servidor, PostgreSQL en ejecución en el mismo proyecto de Compose y el volumen externo `develsoft-letsencrypt` con los certificados de `api.develsoft.dev`. Mantén la carpeta y el nombre de proyecto de la instalación original. Para la primera instalación consulta la sección siguiente.
+
+El script evita despliegues simultáneos, comprueba la rama y los cambios locales y actualiza `main` solo si puede avanzar sin crear una fusión. Usa `compose.yaml`, `compose.msi.yaml` y el perfil `https`. Valida Caddy, construye la imagen y verifica una copia de la base en `backups/orders-*.dump` antes de detener la API y el worker. La copia corresponde al momento en que se ejecutó el respaldo. Contiene datos privados, así que protege esa carpeta y conserva también una copia cifrada fuera del servidor. El script no elimina copias antiguas.
+
+Habrá una interrupción breve para ejecutar las migraciones y recrear la API y el worker. Si falla la migración transaccional, el script intenta volver a iniciar los contenedores anteriores. Una vez aplicadas las migraciones, evita revertir automáticamente el esquema o restaurar datos. Si falla el arranque, revisa los registros antes de reintentar.
+
+```powershell
+docker compose -f compose.yaml -f compose.msi.yaml --profile https ps -a
+docker compose -f compose.yaml -f compose.msi.yaml --profile https logs --tail 80 api worker proxy
+Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health/ready'
+```
+
+El script confirma la salud local y comprueba el acceso por HTTPS. Si solo aparece la advertencia de acceso público, comprueba `https://api.develsoft.dev/health/ready` desde otra red. La respuesta esperada es `{"ok":true}`.
+
 ## Arranque y actualización
 
 Requiere Docker Compose. Copiar .env.example a .env, restringir permisos con chmod 600 y ajustar los valores. En desarrollo el transporte test escribe cada mensaje en /tmp/<id del trabajo>.json dentro del worker. En la rig usar MAIL_TRANSPORT=resend, RESEND_API_KEY, MAIL_FROM de un dominio verificado y TEAM_EMAIL real. Generar MAIL_KEY con openssl rand -hex 32 y dos secretos independientes para AGENT_SECRET y TEAM_SECRET. Custodiar MAIL_KEY junto con las claves de recuperación. Definir PGUSER, PGPASSWORD y PGDATABASE antes de inicializar el volumen. PGHOST es postgres.
