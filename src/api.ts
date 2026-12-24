@@ -1,6 +1,11 @@
 import "reflect-metadata";
+import { stages } from "./stages";
+import { TeamAuth, TeamGuard, EditorGuard, TeamRequest } from "./team-auth";
+import { Team } from "./team";
 import {
   Module,
+  Req,
+  UseGuards,
   Controller,
   Get,
   Post,
@@ -34,13 +39,6 @@ function auth(header: string, key: string) {
   )
     throw new UnauthorizedException();
 }
-const stages = [
-  "Descubrimiento",
-  "Preparación",
-  "Producción y revisión",
-  "Lanzamiento",
-  "Operación mensual",
-];
 const initial = {
   title: "Orden registrada",
   stage: stages[0],
@@ -96,6 +94,31 @@ class Api {
     @Headers("x-agent-session") session: string,
     @Body() b: any,
   ) {
+    return this.register(k, h, session, b);
+  }
+  @Post(["team/orders", "team/projects"])
+  @UseGuards(TeamGuard, EditorGuard)
+  createManual(
+    @Headers("idempotency-key") key: string,
+    @Body() b: any,
+    @Req() req: TeamRequest,
+  ) {
+    if (!key || !isUUID(key) || b?.contextRef) throw new BadRequestException();
+    return this.register(
+      "team:" + req.member.id + ":" + key,
+      "",
+      "",
+      b,
+      req.member.id,
+    );
+  }
+  private async register(
+    k: string,
+    h: string,
+    session: string,
+    b: any,
+    author?: string,
+  ) {
     const email = String(b?.email || "")
       .trim()
       .toLowerCase();
@@ -147,8 +170,8 @@ class Api {
           )
         ).rows[0];
         await c.query(
-          "INSERT INTO events(ref,visible,data) VALUES($1,true,$2)",
-          [ref, initial],
+          "INSERT INTO events(ref,visible,data,author_id) VALUES($1,true,$2,$3)",
+          [ref, initial, author],
         );
         const order = { ref, terms, shared: snapshot?.shared };
         const projectLink = link(await token(c, [ref], "link"));
@@ -317,10 +340,24 @@ class Api {
     return { ok: true };
   }
 }
-@Module({ controllers: [Api] })
+@Module({
+  controllers: [Api, TeamAuth, Team],
+  providers: [TeamGuard, EditorGuard],
+})
 class App {}
 NestFactory.create(App).then(async (a) => {
   a.getHttpAdapter().getInstance().set("trust proxy", 1);
+  a.use(
+    "/team",
+    (
+      _req: unknown,
+      res: { setHeader: (key: string, value: string) => void },
+      next: () => void,
+    ) => {
+      res.setHeader("Cache-Control", "private, no-store");
+      next();
+    },
+  );
   a.enableCors({ origin: env("WEB_ORIGIN") });
   await a.listen(3000, "0.0.0.0");
 });

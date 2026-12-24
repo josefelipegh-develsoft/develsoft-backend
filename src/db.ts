@@ -55,7 +55,7 @@ export async function token(c: PoolClient, refs: string[], purpose: string) {
 }
 export async function mail(
   c: PoolClient,
-  ref: string,
+  ref: string | null,
   kind: string,
   to: string,
   message: { subject: string; text: string; html: string },
