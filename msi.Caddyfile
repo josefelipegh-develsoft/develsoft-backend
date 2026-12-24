@@ -2,3 +2,11 @@ api.develsoft.dev {
   tls /etc/letsencrypt/live/api.develsoft.dev/fullchain.pem /etc/letsencrypt/live/api.develsoft.dev/privkey.pem
   reverse_proxy api:3000
 }
+
+
+store.develsoft.dev {
+    tls /etc/letsencrypt/live/store.develsoft.dev/fullchain.pem /etc/letsencrypt/live/store.develsoft.dev/privkey.pem
+    @precios path /api/products/venezuela-prices*
+    respond @precios 403
+    reverse_proxy inventario:1337
+}
