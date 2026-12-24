@@ -194,7 +194,16 @@ const sent = await wait(() => {
 });
 assert.deepEqual(sent.map((job) => job.kind).sort(), ["client", "team"]);
 for (const job of sent) {
-  const { text } = read(job.id);
+  const { text, html, subject } = read(job.id);
+  assert.match(subject, /Ecommerce Inmersiva/);
+  assert(html.includes(other.reference));
+  assert.match(html, /\$5\.800/);
+  assert.match(html, /\$250/);
+  assert.match(html, /Café/);
+  assert.equal(html.includes("solo-equipo"), job.kind === "team");
+  assert.equal(html.includes("mailto:"), job.kind === "team");
+  assert.equal(html.includes("#token="), job.kind === "client");
+  assert.equal(text.includes("#token="), job.kind === "client");
   assert.match(text, /5 vitrinas · hasta 75 productos/);
   assert.match(text, /2 × USD 450 = USD 900/);
   assert.match(text, /Implementación: USD 5800 · Mensualidad: USD 250/);

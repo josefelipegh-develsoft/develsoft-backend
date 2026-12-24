@@ -71,10 +71,9 @@ export function orderTerms(planId: unknown, vitrinas: unknown) {
   return Number.isSafeInteger(terms.implementationCents) ? terms : null;
 }
 
-export function orderDetails(
-  ref: string,
-  terms: NonNullable<ReturnType<typeof orderTerms>>,
-) {
+export type OrderTerms = NonNullable<ReturnType<typeof orderTerms>>;
+
+export function orderDetails(ref: string, terms: OrderTerms) {
   const scope =
     terms.id === "ecommerce"
       ? [
