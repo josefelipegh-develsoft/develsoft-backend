@@ -150,3 +150,45 @@ docker compose exec -T postgres pg_restore --exit-on-error -U "$PGUSER" -d order
 Validar las órdenes antes de cambiar PGDATABASE y recrear los servicios. Durante una recuperación real, conciliar trabajos pendientes con Resend antes de iniciar el worker para evitar reenviar correos aceptados después del respaldo.
 
 La API confía en un único salto de proxy para limitar solicitudes por IP. El proxy frente a la API debe establecer la dirección del cliente en X-Forwarded-For y la API debe conservar su publicación restringida a loopback.
+
+## Portal interno del equipo
+
+La migración 002 mantiene la referencia de cada orden como identificador del proyecto desde Descubrimiento. Las órdenes anteriores con más de un evento se clasifican como seguimiento. La aceptación comercial requiere una decisión explícita del administrador.
+
+### Configurar en la MSI
+
+1. Generar una clave independiente con `node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"` y guardarla en `TEAM_JWT_SECRET` del archivo local `.env`. Sin clave válida las rutas protegidas devuelven 503. No reutilizar TEAM_SECRET.
+2. Dejar `TEAM_RESET_URL` vacío hasta publicar la pantalla de recuperación. Después configurar su URL HTTPS sin fragmento. El worker envía el enlace con `#token=...`, válido una sola vez durante 20 minutos.
+3. Tras integrar en main, ejecutar el despliegue normal con migraciones. Para crear la primera cuenta en PowerShell 5.1 desde la raíz, cambiar el correo y el nombre. Usar una contraseña de 12 a 256 caracteres.
+
+```powershell
+$cred = Get-Credential -UserName 'admin@example.com' -Message 'Nueva cuenta del equipo'
+if ($cred) {
+  $anterior = $OutputEncoding
+  try {
+    $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    $cred.GetNetworkCredential().Password | docker compose -p develsoft-orders-prod -f compose.yaml -f compose.msi.yaml --profile https exec -T api node dist/team-member.js create $cred.UserName "Administrador" admin
+  } finally {
+    $OutputEncoding = $anterior
+    Remove-Variable cred
+  }
+}
+```
+
+Repetir con el rol deseado. Para desactivar una cuenta y revocar sus sesiones, ejecutar en el contenedor api `node dist/team-member.js disable correo@example.com`. No hay registro público de usuarios del equipo.
+
+### Contrato para el frontend
+
+- POST /team/auth/login con `{email,password}` devuelve member, accessToken (JWT de 15 minutos), expiresIn y refreshToken. POST /team/auth/refresh con `{refreshToken}` rota el token en cada uso. La sesión dura como máximo 12 horas. Serializar renovaciones concurrentes.
+- Usar `Authorization: Bearer <accessToken>` para GET /team/auth/me, POST /team/auth/logout y el panel. Se recomienda gestionar los tokens en el servidor del frontend con cookies HttpOnly, Secure y SameSite y validar el origen de las mutaciones. Los enlaces del cliente son independientes.
+- POST /team/auth/forgot-password con `{email}` devuelve 202 cuando la recuperación está configurada. POST /team/auth/reset-password con `{token,password}` invalida las sesiones anteriores.
+- viewer consulta todo el panel interno, incluidos diagnósticos y notas. member también crea órdenes, edita seguimiento y publica avances. Solo admin puede entrar o salir de los estados accepted y declined.
+- GET /team/dashboard admite from y to en ISO 8601 con zona horaria. Por defecto cubre las próximas 24 horas. GET /team/members lista cuentas activas.
+- /team/orders y /team/projects comparten recursos. GET admite q, status (new, following, accepted, declined), assignee (me, unassigned o UUID), review (true o false), phase (1 a 6), plan (pro o ecommerce), page y limit (hasta 100). GET /:ref incluye historial y estado de correos.
+- POST en cualquiera de las dos colecciones requiere cabecera Idempotency-Key con UUID y cuerpo `{email,planId,vitrinas?}`. Reutilizar la clave para reintentar la misma operación con la misma cuenta. El alta encola ambos correos sin generar cobros.
+- PATCH /:ref admite clientName, assigneeId, meetingAt (fecha con zona o null), status, reviewPending, completedUnits (escenas o vitrinas) y tasks (reemplazo completo de la lista de objetos `{title,done}`). La agenda es interna.
+- POST /team/projects/:ref/notes con `{detail}` guarda una nota privada. POST /team/projects/:ref/events con `{phase,title,detail,nextStep,product?,approval?,cycle?}` publica un avance visible para el cliente. Fases en orden desde 1 hasta 6 — Descubrimiento, Cimientos, El núcleo, Ciclo de lanzamiento, Entrega y Operación. Ecommerce agrupa las fases 3 y 4 en su vista pública.
+
+### Pruebas del equipo
+
+Usar exclusivamente un entorno Docker Compose aislado con MAIL_TRANSPORT=test, clave JWT de prueba y TEAM_RESET_URL HTTPS de prueba. Ejecutar `node --env-file=.env tests/team.mjs` con los servicios levantados. La prueba crea usuarios y órdenes y modifica sesiones. Para comprobar las copias, ejecutar tests/restore.sh con PGUSER y PGDATABASE exportados.

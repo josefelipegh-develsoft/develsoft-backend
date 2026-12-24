@@ -12,12 +12,14 @@
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
     "@nestjs/platform-express": "^11",
+    "jsonwebtoken": "^9.0.3",
     "pg": "^8",
     "reflect-metadata": "^0.2",
     "rxjs": "^7",
     "validator": "^13"
   },
   "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22",
     "@types/pg": "^8",
     "@types/validator": "^13",
