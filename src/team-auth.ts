@@ -20,6 +20,8 @@ import {
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import jwt from "jsonwebtoken";
 import isEmail from "validator/lib/isEmail";
+import { audit } from "./audit";
+import { identify } from "./logging";
 import { db, hash, mail, tx } from "./db";
 
 type Member = {
@@ -137,6 +139,7 @@ export class TeamGuard implements CanActivate {
     );
     if (!rows[0]) throw new UnauthorizedException();
     req.member = rows[0];
+    identify(req.member.id);
     req.sessionId = claims.sid;
     return true;
   }
@@ -189,6 +192,8 @@ export class TeamAuth {
         "INSERT INTO team_sessions(member_id,refresh_hash,expires) VALUES($1,$2,now()+interval '12 hours') RETURNING id",
         [member.id, hash(token)],
       );
+      await audit(c, "auth.login", { actorId: member.id });
+      identify(member.id);
       return issue(member, session.id, token);
     });
   }
@@ -200,17 +205,21 @@ export class TeamAuth {
     if (typeof body?.refreshToken !== "string")
       throw new UnauthorizedException();
     const token = opaque();
-    const {
-      rows: [row],
-    } = await db.query(
-      `UPDATE team_sessions s SET refresh_hash=$1 FROM team_members m
+    return tx(async (c) => {
+      const {
+        rows: [row],
+      } = await c.query(
+        `UPDATE team_sessions s SET refresh_hash=$1 FROM team_members m
  WHERE s.member_id=m.id AND m.active AND s.refresh_hash=$2 AND s.expires>now()
  RETURNING s.id AS sid,m.id,m.email,m.name,m.role`,
-      [hash(token), hash(body.refreshToken)],
-    );
-    if (!row) throw new UnauthorizedException();
-    const { sid, ...member } = row;
-    return issue(member, sid, token);
+        [hash(token), hash(body.refreshToken)],
+      );
+      if (!row) throw new UnauthorizedException();
+      const { sid, ...member } = row;
+      await audit(c, "auth.refresh", { actorId: member.id });
+      identify(member.id);
+      return issue(member, sid, token);
+    });
   }
   @Get("me") @UseGuards(TeamGuard) me(@Req() req: TeamRequest) {
     return req.member;
@@ -219,7 +228,12 @@ export class TeamAuth {
   @UseGuards(TeamGuard)
   @HttpCode(204)
   async logout(@Req() req: TeamRequest) {
-    await db.query("DELETE FROM team_sessions WHERE id=$1", [req.sessionId]);
+    await tx(async (c) => {
+      const result = await c.query("DELETE FROM team_sessions WHERE id=$1", [
+        req.sessionId,
+      ]);
+      if (result.rowCount) await audit(c, "auth.logout");
+    });
   }
 
   @Post("forgot-password")
@@ -234,10 +248,11 @@ export class TeamAuth {
     const token = opaque();
     await tx(async (c) => {
       const r = await c.query(
-        "UPDATE team_members SET reset_hash=$1,reset_until=now()+interval '20 minutes' WHERE active AND email=$2",
+        "UPDATE team_members SET reset_hash=$1,reset_until=now()+interval '20 minutes' WHERE active AND email=$2 RETURNING id",
         [hash(token), email],
       );
       if (!r.rowCount) return;
+      await audit(c, "auth.reset_requested", { targetId: r.rows[0].id });
       const url = new URL(origin);
       url.hash = "token=" + token;
       const text =
@@ -275,6 +290,7 @@ export class TeamAuth {
         [password, digest],
       );
       if (!r.rowCount) throw new BadRequestException();
+      await audit(c, "auth.reset", { targetId: r.rows[0].id });
       await c.query("DELETE FROM team_sessions WHERE member_id=$1", [
         r.rows[0].id,
       ]);

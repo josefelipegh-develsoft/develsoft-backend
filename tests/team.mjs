@@ -27,6 +27,7 @@ const run = (args, input) =>
 const key = randomUUID();
 const email = (role) => role + key + "@example.com";
 const password = randomBytes(25).toString("hex");
+let requestId;
 async function api(
   path,
   status,
@@ -44,6 +45,8 @@ async function api(
     },
     body: data ? JSON.stringify(data) : undefined,
   });
+  requestId = response.headers.get("x-request-id");
+  assert.match(requestId, /^[a-f0-9-]{36}$/);
   assert.equal(response.status, status, path);
   if (status !== 204) return response.json();
 }
@@ -94,6 +97,7 @@ const order = await api(
   "POST",
   { "idempotency-key": key, "x-agent-session": key },
 );
+const orderRequest = requestId;
 const ref = order.reference,
   o = "team/orders/" + ref,
   p = "team/projects/" + ref;
@@ -194,6 +198,56 @@ assert.doesNotMatch(
   JSON.stringify(portal),
   /privad|Casa Luma|password|assignee/,
 );
+await api("team/audit", 401, client);
+await api("team/audit", 403, viewer);
+await api("team/audit", 403, member);
+await api("team/audit?limit=101", 400, admin);
+await api("team/audit?action=invalid", 400, admin);
+const activity = async (query) =>
+  (await api("team/audit?" + query, 200, admin)).items;
+const changes = await activity("ref=" + ref);
+assert.deepEqual(
+  changes.map((e) => e.action),
+  [
+    "project.published",
+    "project.note_added",
+    "order.updated",
+    "order.updated",
+    "order.updated",
+  ],
+);
+assert.equal(changes[0].details.phase, 4);
+assert.equal(changes[0].actorId, m.member.id);
+assert.equal(changes[2].details.units, 3);
+assert.equal(changes[3].details.status, "accepted");
+assert.equal(changes[4].details.assigneeId, m.member.id);
+assert.equal(
+  (await activity("ref=" + pro.reference + "&action=order.created")).length,
+  1,
+);
+const first = await api("team/audit?limit=1&ref=" + ref, 200, admin);
+assert.equal(first.nextBefore, changes[0].id);
+assert.equal(
+  (await activity("ref=" + ref + "&before=" + first.nextBefore))[0].id,
+  changes[1].id,
+);
+assert.equal(
+  (await activity("requestId=" + changes[0].requestId))[0].id,
+  changes[0].id,
+);
+assert(
+  (await activity("actorId=" + v.member.id + "&action=access.denied")).length >
+    0,
+);
+assert((await activity("action=auth.login_failed")).some((e) => !e.actorId));
+const marker = "private-" + randomUUID();
+await api("team/orders?q=" + marker, 200, admin, undefined, "GET", {
+  "x-request-id": marker,
+});
+await api("unknown/" + marker, 404);
+const missingRequest = requestId;
+await api("health/ready", 200);
+const healthRequest = requestId;
 const refresh = { refreshToken: a.refreshToken };
 const renewed = await api("team/auth/refresh", 200, null, refresh);
 await api("team/auth/refresh", 401, null, refresh);
@@ -215,4 +269,69 @@ await login("member", 200, reset.password);
 run(["disable", email("viewer")]);
 await api(o, 401, viewer);
 await login("viewer", 401);
-console.log("Portal del equipo OK");
+const history = sql("SELECT json_agg(a) FROM team_audit a");
+for (const action of [
+  "auth.login",
+  "auth.logout",
+  "auth.reset",
+  "auth.reset_requested",
+  "auth.refresh",
+  "member.disabled",
+  "member.created",
+])
+  assert(JSON.parse(history).some((e) => e.action === action));
+const logs = compose([
+  "logs",
+  "--no-color",
+  "--no-log-prefix",
+  "api",
+  "worker",
+]);
+for (const value of [
+  key,
+  password,
+  admin,
+  m.refreshToken,
+  reset.token,
+  client,
+  marker,
+  "Casa Luma",
+  "nota privada",
+  "diagnóstico privado",
+  "Tres vitrinas listas",
+]) {
+  assert(!logs.includes(value), "Dato privado en log");
+  assert(!history.includes(value), "Dato privado en auditoría");
+}
+const entries = logs
+  .split("\n")
+  .filter((line) => line.startsWith("{"))
+  .map((line) => JSON.parse(line));
+assert(!entries.some((e) => e.requestId === healthRequest));
+assert(
+  entries.some(
+    (e) =>
+      e.requestId === missingRequest &&
+      e.status === 404 &&
+      e.route === "unmatched",
+  ),
+);
+assert(
+  entries.some(
+    (e) =>
+      e.requestId === changes[0].requestId &&
+      e.memberId === m.member.id &&
+      e.route === "/team/projects/:ref/events" &&
+      e.status === 201 &&
+      e.durationMs >= 0,
+  ),
+);
+assert(
+  entries.some(
+    (e) =>
+      e.requestId === orderRequest &&
+      e.event === "mail.sent" &&
+      e.kind === "client",
+  ),
+);
+console.log("Portal del equipo y auditoría OK");
