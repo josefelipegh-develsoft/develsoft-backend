@@ -192,3 +192,30 @@ Repetir con el rol deseado. Para desactivar una cuenta y revocar sus sesiones, e
 ### Pruebas del equipo
 
 Usar exclusivamente un entorno Docker Compose aislado con MAIL_TRANSPORT=test, clave JWT de prueba y TEAM_RESET_URL HTTPS de prueba. Ejecutar `node --env-file=.env tests/team.mjs` con los servicios levantados. La prueba crea usuarios y órdenes y modifica sesiones. Para comprobar las copias, ejecutar tests/restore.sh con PGUSER y PGDATABASE exportados.
+
+## Logs en Docker y actividad del equipo
+
+La migración 003 agrega team_audit y jobs.request_id. Se aplica mediante el despliegue habitual. No requiere nuevas variables. Los registros empiezan tras desplegar y no reconstruyen actividad anterior.
+
+En PowerShell desde la raíz del backend en la MSI, seguir ambos servicios con este comando. Ctrl+C termina la consulta sin detener los servicios.
+
+```powershell
+docker compose -p develsoft-orders-prod -f compose.yaml -f compose.msi.yaml --profile https logs --follow --since 10m api worker
+```
+
+- Cada petición que llega a NestJS genera una línea JSON con hora UTC, nivel, método, plantilla de ruta, estado, duración en milisegundos y requestId. El identificador se genera en la API y se devuelve en X-Request-Id. memberId identifica al integrante autenticado. Las consultas de salud exitosas se omiten. Un cierre prematuro figura como 499 y una ruta sin resolver como unmatched.
+- El worker informa mail.attempt, mail.sent, mail.retry y mail.review. Buscar el mismo requestId para seguir una orden hasta sus dos trabajos de correo. jobId distingue los reintentos. mail.sent indica aceptación por el transporte, sin confirmar entrega en la bandeja. Los trabajos anteriores a la migración pueden carecer de requestId.
+- Los logs nuevos excluyen la consulta, las cabeceras, los cuerpos, los destinatarios y los mensajes libres de error. La MSI rota los logs de la API y del worker por separado con cinco archivos de 10 MB por contenedor. Docker puede descartar los logs de contenedores recreados. Un fallo anterior a NestJS se investiga en Vercel o Caddy.
+
+### Consulta de auditoría
+
+GET /team/audit requiere el JWT de un administrador. Devuelve items en orden descendente y nextBefore. Admite limit de 1 a 100 (30 por defecto), before con el cursor anterior, action, actorId, ref de orden y requestId. Ejemplo con una sesión administrativa vigente en la MSI:
+
+```powershell
+$actividad = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/team/audit?limit=20' -Headers @{ Authorization = "Bearer $($session.accessToken)" }
+$actividad.items | Format-Table created, actor, source, action, ref
+```
+
+Las acciones incluyen inicio, renovación y cierre de sesión, recuperación de contraseña, credenciales rechazadas, denegaciones de permisos, altas y bajas de cuentas, creación manual de órdenes, cambios de campos, notas y publicaciones. Las lecturas ordinarias y los registros públicos de órdenes aparecen en el log HTTP. El origen cli o internal identifica operaciones sin un integrante autenticado. Los intentos fallidos no se atribuyen al dueño del correo introducido.
+
+Los cambios y sus eventos de auditoría se confirman en la misma transacción. Los rechazos 401 de login y 403 de miembros se registran por separado y conservan la denegación si la escritura falla. La tabla se incluye en los respaldos de PostgreSQL, sin eliminación automática. El cliente no recibe estos datos. La API no ofrece rutas para editar o borrar auditoría.

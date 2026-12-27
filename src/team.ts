@@ -13,6 +13,7 @@ import {
   ParseUUIDPipe,
   ForbiddenException,
 } from "@nestjs/common";
+import { audit, actions } from "./audit";
 import { db, tx } from "./db";
 import { TeamGuard, EditorGuard, TeamRequest } from "./team-auth";
 import isUUID from "validator/lib/isUUID";
@@ -70,6 +71,43 @@ const phaseNames = [
 @Controller("team")
 @UseGuards(TeamGuard)
 export class Team {
+  @Get("audit")
+  async activity(@Query() q: Record<string, string>, @Req() req: TeamRequest) {
+    if (req.member.role !== "admin") throw new ForbiddenException();
+    const limit = pageNumber(q.limit, 30, 100);
+    const where: string[] = [];
+    const args: unknown[] = [];
+    for (const [key, col] of Object.entries({
+      actorId: "actor_id",
+      ref: "ref",
+      requestId: "request_id",
+    })) {
+      const val = q[key];
+      if (val === undefined) continue;
+      if (typeof val !== "string" || !isUUID(val)) invalid();
+      where.push("a." + col + "=$" + args.push(val));
+    }
+    if (q.action !== undefined) {
+      if (!actions.some((a) => a === q.action)) invalid();
+      where.push("a.action=$" + args.push(q.action));
+    }
+    if (q.before !== undefined) {
+      if (typeof q.before !== "string" || !/^\d{1,18}$/.test(q.before))
+        invalid();
+      where.push("a.id<$" + args.push(q.before));
+    }
+    const { rows } = await db.query(
+      `SELECT a.id,a.created,a.request_id AS "requestId",a.actor_id AS "actorId",
+ m.name AS actor,a.source,a.action,a.ref,a.target_id AS "targetId",a.details FROM team_audit a
+ LEFT JOIN team_members m ON m.id=a.actor_id
+ ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY a.id DESC LIMIT $${args.push(limit + 1)}`,
+      args,
+    );
+    return {
+      items: rows.slice(0, limit),
+      nextBefore: rows.length > limit ? rows[limit - 1].id : null,
+    };
+  }
   @Get("members")
   async members() {
     return (
@@ -248,6 +286,16 @@ export class Team {
           }),
         );
       }
+      await audit(c, "order.updated", {
+        ref,
+        details: {
+          fields: Object.keys(changes),
+          status: changes.commercial_status as string | undefined,
+          assigneeId: b.assigneeId,
+          units: b.completedUnits,
+          review: b.reviewPending,
+        },
+      });
       const assignments = Object.keys(changes).map(
         (key, i) => key + "=$" + (i + 2),
       );
@@ -347,6 +395,10 @@ export class Team {
         (!Number.isInteger(cycle) || cycle < 1 || cycle > maxCycles)
       )
         invalid();
+      await audit(c, visible ? "project.published" : "project.note_added", {
+        ref,
+        details: { phase, visible },
+      });
       await c.query("UPDATE orders SET updated_at=now() WHERE ref=$1", [ref]);
       return (
         await c.query(

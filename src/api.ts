@@ -1,4 +1,7 @@
 import "reflect-metadata";
+import { audit } from "./audit";
+import { requestLog } from "./logging";
+import { HttpErrors } from "./http-errors";
 import { stages } from "./stages";
 import { TeamAuth, TeamGuard, EditorGuard, TeamRequest } from "./team-auth";
 import { Team } from "./team";
@@ -173,6 +176,7 @@ class Api {
           "INSERT INTO events(ref,visible,data,author_id) VALUES($1,true,$2,$3)",
           [ref, initial, author],
         );
+        if (author) await audit(c, "order.created", { actorId: author, ref });
         const order = { ref, terms, shared: snapshot?.shared };
         const projectLink = link(await token(c, [ref], "link"));
         await mail(c, ref, "client", email, clientEmail(order, projectLink));
@@ -332,11 +336,18 @@ class Api {
       !["pendiente", "aprobado", "cambios solicitados"].includes(approval)
     )
       bad();
-    await db.query("INSERT INTO events(ref,visible,data) VALUES($1,$2,$3)", [
-      ref,
-      b.visible,
-      { title, stage, detail, nextStep, actor, product, cycle, approval },
-    ]);
+    await tx(async (c) => {
+      await c.query("INSERT INTO events(ref,visible,data) VALUES($1,$2,$3)", [
+        ref,
+        b.visible,
+        { title, stage, detail, nextStep, actor, product, cycle, approval },
+      ]);
+      await audit(
+        c,
+        b.visible ? "project.published" : "project.internal_event",
+        { ref, source: "internal", details: { visible: b.visible } },
+      );
+    });
     return { ok: true };
   }
 }
@@ -346,6 +357,8 @@ class Api {
 })
 class App {}
 NestFactory.create(App).then(async (a) => {
+  a.use(requestLog);
+  a.useGlobalFilters(new HttpErrors(a.getHttpAdapter()));
   a.getHttpAdapter().getInstance().set("trust proxy", 1);
   a.use(
     "/team",
@@ -358,6 +371,6 @@ NestFactory.create(App).then(async (a) => {
       next();
     },
   );
-  a.enableCors({ origin: env("WEB_ORIGIN") });
+  a.enableCors({ origin: env("WEB_ORIGIN"), exposedHeaders: ["X-Request-Id"] });
   await a.listen(3000, "0.0.0.0");
 });

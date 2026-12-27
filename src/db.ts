@@ -1,3 +1,4 @@
+import { context, log, failureCode } from "./logging";
 import { Pool, PoolClient } from "pg";
 import {
   createHash,
@@ -8,7 +9,7 @@ import {
 } from "node:crypto";
 export const db = new Pool();
 db.on("error", (error) =>
-  console.error("PostgreSQL idle connection:", error.message),
+  log("error", "postgres.connection", { failure: failureCode(error) }),
 );
 export async function tx<T>(work: (c: PoolClient) => Promise<T>) {
   const c = await db.connect();
@@ -61,7 +62,7 @@ export async function mail(
   message: { subject: string; text: string; html: string },
 ) {
   await c.query(
-    "INSERT INTO jobs(id,ref,kind,recipient,payload) VALUES($1,$2,$3,$4,$5)",
+    "INSERT INTO jobs(id,ref,kind,recipient,payload,request_id) VALUES($1,$2,$3,$4,$5,$6)",
     [
       randomUUID(),
       ref,
@@ -72,6 +73,7 @@ export async function mail(
         to,
         ...message,
       }),
+      context()?.requestId,
     ],
   );
 }

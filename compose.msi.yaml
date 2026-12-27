@@ -1,4 +1,14 @@
+x-app-logs: &app-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
+  api:
+    logging: *app-logs
+  worker:
+    logging: *app-logs
   proxy:
     volumes:
       - ./msi.Caddyfile:/etc/caddy/Caddyfile:ro
