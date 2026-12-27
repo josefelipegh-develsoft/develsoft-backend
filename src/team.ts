@@ -109,10 +109,10 @@ export class Team {
     };
   }
   @Get("members")
-  async members() {
+  async members(@Req() req: TeamRequest) {
     return (
       await db.query(
-        "SELECT id,name,role FROM team_members WHERE active ORDER BY name,id",
+        `SELECT id,name,role${req.member.role === "admin" ? ",email" : ""} FROM team_members WHERE active ORDER BY name,id`,
       )
     ).rows;
   }

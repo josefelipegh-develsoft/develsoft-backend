@@ -32,6 +32,21 @@ async function run() {
           httpStatus: number | undefined;
         log("info", "mail.attempt", fields);
         try {
+          if (job.kind === "team-invite") {
+            step = "invitation";
+            const current = await db.query(
+              "SELECT 1 FROM team_invitations WHERE job_id=$1 AND token_hash IS NOT NULL AND expires>now()",
+              [job.id],
+            );
+            if (!current.rowCount) {
+              await db.query(
+                "UPDATE jobs SET status='cancelled',payload='' WHERE id=$1",
+                [job.id],
+              );
+              log("info", "mail.cancelled", fields);
+              continue;
+            }
+          }
           const message = open(job.payload);
           let provider = "test";
           step = "test";
@@ -56,7 +71,7 @@ async function run() {
           }
           step = "save";
           await db.query(
-            "UPDATE jobs SET status='sent',provider=$2,payload='' WHERE id=$1",
+            "UPDATE jobs SET status='sent',provider=$2,payload='' WHERE id=$1 AND status='pending'",
             [job.id, provider],
           );
           log("info", "mail.sent", {

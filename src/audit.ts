@@ -10,6 +10,10 @@ export const actions = [
   "auth.reset_requested",
   "auth.reset",
   "access.denied",
+  "invitation.created",
+  "invitation.resent",
+  "invitation.revoked",
+  "invitation.accepted",
   "member.created",
   "member.disabled",
   "order.created",
@@ -25,6 +29,7 @@ type AuditOptions = {
   ref?: string;
   targetId?: string;
   details?: {
+    invitationId?: string;
     fields?: string[];
     phase?: number;
     status?: string;
