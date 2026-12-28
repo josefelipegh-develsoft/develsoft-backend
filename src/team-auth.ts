@@ -78,7 +78,7 @@ export async function passwordHash(password: unknown) {
   const salt = opaque();
   return salt + ":" + (await derive(password, salt)).toString("hex");
 }
-async function throttle(ip: string, email: string, action: string) {
+export async function throttle(ip: string, email: string, action: string) {
   for (const [k, max] of [
     ["ip:" + ip, 60],
     ["email:" + email, 8],

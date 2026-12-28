@@ -4,6 +4,7 @@ import { requestLog } from "./logging";
 import { HttpErrors } from "./http-errors";
 import { stages } from "./stages";
 import { TeamAuth, TeamGuard, EditorGuard, TeamRequest } from "./team-auth";
+import { Invitations } from "./invitations";
 import { Team } from "./team";
 import {
   Module,
@@ -352,7 +353,7 @@ class Api {
   }
 }
 @Module({
-  controllers: [Api, TeamAuth, Team],
+  controllers: [Api, TeamAuth, Team, Invitations],
   providers: [TeamGuard, EditorGuard],
 })
 class App {}

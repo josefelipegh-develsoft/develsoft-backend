@@ -61,10 +61,11 @@ export async function mail(
   to: string,
   message: { subject: string; text: string; html: string },
 ) {
+  const jobId = randomUUID();
   await c.query(
     "INSERT INTO jobs(id,ref,kind,recipient,payload,request_id) VALUES($1,$2,$3,$4,$5,$6)",
     [
-      randomUUID(),
+      jobId,
       ref,
       kind,
       to,
@@ -76,4 +77,5 @@ export async function mail(
       context()?.requestId,
     ],
   );
+  return jobId;
 }

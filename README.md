@@ -219,3 +219,31 @@ $actividad.items | Format-Table created, actor, source, action, ref
 Las acciones incluyen inicio, renovación y cierre de sesión, recuperación de contraseña, credenciales rechazadas, denegaciones de permisos, altas y bajas de cuentas, creación manual de órdenes, cambios de campos, notas y publicaciones. Las lecturas ordinarias y los registros públicos de órdenes aparecen en el log HTTP. El origen cli o internal identifica operaciones sin un integrante autenticado. Los intentos fallidos no se atribuyen al dueño del correo introducido.
 
 Los cambios y sus eventos de auditoría se confirman en la misma transacción. Los rechazos 401 de login y 403 de miembros se registran por separado y conservan la denegación si la escritura falla. La tabla se incluye en los respaldos de PostgreSQL, sin eliminación automática. El cliente no recibe estos datos. La API no ofrece rutas para editar o borrar auditoría.
+
+## Invitaciones del equipo
+
+La migración 004 crea team_invitations. Configurar en el .env de la MSI una URL HTTPS de confianza sin parámetros ni fragmento antes de desplegar. Dejarla vacía para impedir envíos mientras se publica la página de aceptación.
+
+```dotenv
+TEAM_INVITE_URL=https://develsoft.dev/equipo/invitacion
+```
+
+Se reutilizan MAIL_FROM, MAIL_KEY, MAIL_TRANSPORT y RESEND_API_KEY del worker de órdenes. El correo lleva HTML adaptable y texto plano. El modo test solo escribe en el contenedor. Para producción comprobar que la página de aceptación esté publicada, que el transporte sea Resend y que el proveedor conserve el fragmento del enlace sin seguimiento de clics.
+
+### Administración con JWT
+
+- GET /team/members incluye el correo de las cuentas activas únicamente para administradores. Los demás perfiles conservan la lista de asignación sin correos.
+- GET /team/invitations devuelve a administradores las invitaciones pendientes y vencidas. status es pending o expired. emailStatus indica el estado del trabajo de envío, independiente de la aceptación.
+- POST /team/invitations recibe `{"name":"Ana Pérez","email":"ana@example.com","role":"member"}`. Los roles son admin, member y viewer. Devuelve 201 al registrar y encolar el correo, 409 si existe una cuenta o invitación abierta y 503 si falta la URL. Las cuentas inactivas tampoco se reemplazan.
+- POST /team/invitations/:id/resend emite un nuevo enlace válido durante 24 horas, incluso para invitaciones vencidas. POST /team/invitations/:id/revoke devuelve 204. Ambos invalidan el enlace anterior y cancelan el trabajo pendiente. Un correo que ya está en tránsito puede llegar con un enlace invalidado. Para cambiar el rol, revocar y crear otra invitación.
+- La auditoría registra invitation.created, invitation.resent, invitation.revoked e invitation.accepted con el identificador de invitación y rol. No guarda el enlace.
+
+### Activación sin sesión
+
+El frontend debe leer el fragmento `#token=...`, retirarlo de la barra de direcciones y conservarlo solo en memoria. Enviar el token en el cuerpo JSON. Evitar incluirlo en URLs de API, registros o analíticas.
+
+1. POST /team/invitations/preview con `{token}` devuelve name, email, role y expires sin consumir el enlace.
+2. POST /team/invitations/accept con `{token,password}` crea la cuenta con los datos originales y consume el enlace en la misma transacción. La contraseña debe tener de 12 a 256 caracteres. Tras el 204, abrir el inicio de sesión.
+3. Un 410 indica enlace vencido, utilizado, reemplazado o revocado. Un 429 indica demasiados intentos. Las rutas públicas deben añadirse al intermediario de Next.js junto con las administrativas al implementar la interfaz.
+
+En un entorno Docker desechable con MAIL_TRANSPORT=test y las URL de prueba HTTPS configuradas, `node --env-file=.env tests/team.mjs` comprueba permisos, correo, caducidad, reenvío, revocación, concurrencia y auditoría.
