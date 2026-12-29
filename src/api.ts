@@ -1,3 +1,4 @@
+import { discovery } from "./discovery";
 import "reflect-metadata";
 import { audit } from "./audit";
 import { requestLog } from "./logging";
@@ -262,6 +263,15 @@ class Api {
     if (!r.rowCount) throw new UnauthorizedException();
     return r.rows[0].refs as string[];
   }
+  @Post("projects/:ref/discovery")
+  async decide(
+    @Headers("authorization") h: string,
+    @Param("ref") ref: string,
+    @Body() b: any,
+  ) {
+    if (!(await this.refs(h)).includes(ref)) throw new NotFoundException();
+    return discovery(ref, b);
+  }
   @Get("projects") async projects(@Headers("authorization") h: string) {
     return (
       await db.query(
@@ -277,7 +287,7 @@ class Api {
     if (!(await this.refs(h)).includes(ref)) throw new NotFoundException();
     const row = (
       await db.query(
-        "SELECT ref AS reference,terms AS conditions,summary->'shared' AS summary FROM orders WHERE ref=$1",
+        "SELECT ref AS reference,terms AS conditions,discovery-'draft' AS discovery,summary->'shared' AS summary FROM orders WHERE ref=$1",
         [ref],
       )
     ).rows[0];
@@ -338,6 +348,19 @@ class Api {
     )
       bad();
     await tx(async (c) => {
+      if (b.visible) {
+        const {
+          rows: [locked],
+        } = await c.query(
+          "SELECT discovery FROM orders WHERE ref=$1 FOR UPDATE",
+          [ref],
+        );
+        if (
+          locked.discovery &&
+          (locked.discovery.state !== "started" || stage === stages[0])
+        )
+          bad();
+      }
       await c.query("INSERT INTO events(ref,visible,data) VALUES($1,$2,$3)", [
         ref,
         b.visible,

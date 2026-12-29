@@ -247,3 +247,14 @@ El frontend debe leer el fragmento `#token=...`, retirarlo de la barra de direcc
 3. Un 410 indica enlace vencido, utilizado, reemplazado o revocado. Un 429 indica demasiados intentos. Las rutas públicas deben añadirse al intermediario de Next.js junto con las administrativas al implementar la interfaz.
 
 En un entorno Docker desechable con MAIL_TRANSPORT=test y las URL de prueba HTTPS configuradas, `node --env-file=.env tests/team.mjs` comprueba permisos, correo, caducidad, reenvío, revocación, concurrencia y auditoría.
+
+## Descubrimiento
+
+Aplicar la migración 005 antes de desplegar el frontend. Reutiliza PANEL_URL, el transporte y el worker de órdenes. Las reuniones anteriores permanecen internas hasta que el equipo programe la reunión desde la orden con un responsable y un enlace de Google Meet.
+
+La orden conserva sus condiciones originales. El resumen cubre objetivo, productos, dirección de la experiencia y materiales pendientes. Las ampliaciones de alcance se gestionan aparte.
+
+- POST /team/projects/:ref/discovery permite schedule (at ISO, zone IANA, meet), cancel, complete, draft y publish (objective, products, direction y materials opcional). El borrador privado admite datos parciales. Al publicar, se guarda la revisión en el historial y se notifica al cliente salvo notify=false.
+- POST /projects/:ref/discovery permite al titular de la sesión del proyecto solicitar reprogramación (request con message), pedir correcciones (correct con message) o confirmar los acuerdos publicados (confirm). Confirmar no cobra ni activa el servicio.
+- Un administrador verifica el pago por fuera del portal y usa activate con paymentVerified=true. Queda constancia en la auditoría interna. Esta operación acepta la orden, activa el servicio e inicia Cimientos en una sola transacción. No se procesa dinero ni se verifica con un banco.
+- Enviar action y version actual de discovery (0 al inicio). Ante 409 recargar el proyecto. El flujo guiado se inicia al programar la reunión. Los proyectos sin discovery conservan el seguimiento manual anterior.

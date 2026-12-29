@@ -20,6 +20,8 @@ export const actions = [
   "order.updated",
   "project.note_added",
   "project.published",
+  "project.client_response",
+  "project.payment_verified",
   "project.internal_event",
 ] as const;
 type Action = (typeof actions)[number];
