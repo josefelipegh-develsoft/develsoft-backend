@@ -86,7 +86,13 @@ function diagnosis(order: Order) {
   };
 }
 
-function layout(team: boolean, preview: string, body: string, invite = false) {
+function layout(
+  team: boolean,
+  preview: string,
+  body: string,
+  invite = false,
+  headline = "",
+) {
   const art =
     "https://develsoft.dev/portal-fondos/" +
     (team ? "03-nucleo" : "06-operacion") +
@@ -119,7 +125,7 @@ ${table}<tr><td style="font:700 27px/30px ${font};letter-spacing:-1.1px;color:wh
 </td></tr>
 <tr><td class="pad art" background="${art}" bgcolor="#000000" style="background-image:url('${art}');background-repeat:no-repeat;background-size:cover;background-position:center;padding:38px 40px">
 ${label(invite ? "Invitación" : team ? "Equipo comercial" : "Descubrimiento")}
-<h1 class="headline" style="margin:12px 0 0;font:700 46px/47px ${font};letter-spacing:-1.7px;color:white">${invite ? "Únete al<br>equipo" : team ? "Nueva<br>orden" : "Orden<br>registrada"}<span style="color:${cyan}">.</span></h1>
+<h1 class="headline" style="margin:12px 0 0;font:700 46px/47px ${font};letter-spacing:-1.7px;color:white">${headline ? escape(headline) : invite ? "Únete al<br>equipo" : team ? "Nueva<br>orden" : "Orden<br>registrada"}<span style="color:${cyan}">.</span></h1>
 </td></tr>
 <tr><td class="pad" style="padding:26px 40px 32px;color:#dbe0e5;font:16px/25px ${font};overflow-wrap:anywhere">${body}</td></tr>
 <tr><td class="pad" style="padding:22px 40px;border-top:${rule};font:13px/20px ${font};color:${muted}">
@@ -265,6 +271,31 @@ export function invitationEmail(
  <p style="margin:16px 0 0;font:14px/21px ${font};color:${muted}">${expiry}</p>
  <p style="margin:6px 0 0;font:14px/21px ${font};color:${muted}">${warning}</p>`,
       true,
+    ),
+  };
+}
+
+export function discoveryEmail(
+  subject: string,
+  detail: string,
+  href: string,
+  meet?: string,
+) {
+  const text =
+    detail + (meet ? "\nGoogle Meet: " + meet : "") + "\nVer proyecto: " + href;
+  return {
+    subject,
+    text,
+    html: layout(
+      false,
+      subject,
+      "<p>" +
+        lines(detail) +
+        "</p>" +
+        (meet ? action(meet, "Unirme a la reunión") : "") +
+        action(href, "Ver proyecto"),
+      false,
+      subject,
     ),
   };
 }

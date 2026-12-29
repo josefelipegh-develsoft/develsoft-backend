@@ -1,3 +1,4 @@
+import { discovery } from "./discovery";
 import {
   Controller,
   Get,
@@ -193,7 +194,7 @@ export class Team {
   @Get(["orders/:ref", "projects/:ref"])
   async detail(@Param("ref", ParseUUIDPipe) ref: string) {
     const result = await db.query(
-      `SELECT p.*,o.summary,o.tasks,
+      `SELECT p.*,o.discovery,o.summary,o.tasks,
  (SELECT json_agg(json_build_object('kind',kind,'status',j.status) ORDER BY kind) FROM jobs j WHERE j.ref=o.ref AND kind IN ('client','team')) AS emails,
  (SELECT json_agg(json_build_object('id',e.id,'visible',e.visible,'data',e.data,'created',e.created,'author',m.name,'phase',e.team_phase) ORDER BY e.id)
  FROM events e LEFT JOIN team_members m ON m.id=e.author_id WHERE e.ref=o.ref) AS history
@@ -204,6 +205,16 @@ export class Team {
     return result.rows[0];
   }
 
+  @Post("projects/:ref/discovery")
+  @UseGuards(EditorGuard)
+  async manage(
+    @Param("ref", ParseUUIDPipe) ref: string,
+    @Body() b: any,
+    @Req() req: TeamRequest,
+  ) {
+    await discovery(ref, b, req.member.id);
+    return this.detail(ref);
+  }
   @Patch(["orders/:ref", "projects/:ref"])
   @UseGuards(EditorGuard)
   async update(
@@ -224,7 +235,7 @@ export class Team {
       const {
         rows: [order],
       } = await c.query(
-        "SELECT terms,commercial_status FROM orders WHERE ref=$1 FOR UPDATE",
+        "SELECT terms,discovery,commercial_status FROM orders WHERE ref=$1 FOR UPDATE",
         [ref],
       );
       if (!order) throw new NotFoundException();
@@ -246,6 +257,7 @@ export class Team {
         changes.assignee = b.assigneeId;
       }
       if ("meetingAt" in b) {
+        if (order.discovery) invalid();
         changes.meeting_at = b.meetingAt === null ? null : date(b.meetingAt);
         if (b.meetingAt && order.commercial_status === "new")
           changes.commercial_status = "following";
@@ -371,10 +383,18 @@ export class Team {
     return tx(async (c) => {
       const {
         rows: [order],
-      } = await c.query("SELECT terms FROM orders WHERE ref=$1 FOR UPDATE", [
-        ref,
-      ]);
+      } = await c.query(
+        "SELECT terms,discovery FROM orders WHERE ref=$1 FOR UPDATE",
+        [ref],
+      );
       if (!order) throw new NotFoundException();
+      if (
+        visible &&
+        order.discovery &&
+        order.discovery.state !== "started" &&
+        phase !== 1
+      )
+        invalid();
       // Ecommerce comparte una sola etapa pública para las fases internas 3 y 4.
       if (order.terms.id === "ecommerce" && phase === 4) {
         if (data.cycle !== 1) invalid();

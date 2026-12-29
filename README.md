@@ -247,3 +247,11 @@ El frontend debe leer el fragmento `#token=...`, retirarlo de la barra de direcc
 3. Un 410 indica enlace vencido, utilizado, reemplazado o revocado. Un 429 indica demasiados intentos. Las rutas públicas deben añadirse al intermediario de Next.js junto con las administrativas al implementar la interfaz.
 
 En un entorno Docker desechable con MAIL_TRANSPORT=test y las URL de prueba HTTPS configuradas, `node --env-file=.env tests/team.mjs` comprueba permisos, correo, caducidad, reenvío, revocación, concurrencia y auditoría.
+
+## Descubrimiento
+
+Aplicar la migración 005 antes de desplegar el frontend. Reutiliza PANEL_URL, el transporte y el worker de órdenes. Las reuniones anteriores permanecen internas hasta que el equipo programe la reunión desde la orden con un responsable y un enlace de Google Meet.
+
+POST /team/projects/:ref/discovery admite schedule (at ISO, zone IANA, meet), cancel, complete, summary (summary), draft y send (proposal y url HTTPS opcional), start. Las operaciones requieren permisos de edición y la version actual de discovery (0 al inicio). notify=false omite el correo. Los borradores son privados. El texto enviado es la versión de referencia para aprobar, usar documentos externos versionados con acceso limitado al cliente.
+
+POST /projects/:ref/discovery requiere sesión del cliente para esa referencia. Admite request y changes con message, o approve. Enviar action y version. Ante 409 recargar el proyecto antes de decidir. La aprobación no cambia el estado comercial ni genera cobro. El equipo inicia Cimientos por separado. El flujo guiado comienza al publicar la primera reunión. Los proyectos sin discovery conservan la publicación manual.
