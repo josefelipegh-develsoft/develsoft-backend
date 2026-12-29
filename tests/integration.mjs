@@ -224,6 +224,9 @@ const addEvent = (data) =>
     },
     { authorization: "Bearer " + process.env.TEAM_SECRET },
   );
+assert.equal((await addEvent({ product: 75 }))[0], 400);
+// La integración manual permanece disponible para proyectos históricos.
+sql(`UPDATE orders SET discovery=NULL WHERE ref='${other.reference}'`);
 assert.equal((await addEvent({ product: 76 }))[0], 400);
 assert.equal((await addEvent({ cycle: 1 }))[0], 400);
 assert.equal((await addEvent({ product: 75 }))[0], 201);

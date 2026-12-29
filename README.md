@@ -186,7 +186,7 @@ Repetir con el rol deseado. Para desactivar una cuenta y revocar sus sesiones, e
 - GET /team/dashboard admite from y to en ISO 8601 con zona horaria. Por defecto cubre las próximas 24 horas. GET /team/members lista cuentas activas.
 - /team/orders y /team/projects comparten recursos. GET admite q, status (new, following, accepted, declined), assignee (me, unassigned o UUID), review (true o false), phase (1 a 6), plan (pro o ecommerce), page y limit (hasta 100). GET /:ref incluye historial y estado de correos.
 - POST en cualquiera de las dos colecciones requiere cabecera Idempotency-Key con UUID y cuerpo `{email,planId,vitrinas?}`. Reutilizar la clave para reintentar la misma operación con la misma cuenta. El alta encola ambos correos sin generar cobros.
-- PATCH /:ref admite clientName, assigneeId, meetingAt (fecha con zona o null), status, reviewPending, completedUnits (escenas o vitrinas) y tasks (reemplazo completo de la lista de objetos `{title,done}`). La agenda es interna.
+- PATCH /:ref admite clientName, assigneeId, meetingAt (fecha con zona o null), status, reviewPending, completedUnits (escenas o vitrinas) y tasks (reemplazo completo de la lista de objetos `{title,done}`). meetingAt solo está disponible en proyectos anteriores sin discovery. Para una cita visible al cliente usar schedule.
 - POST /team/projects/:ref/notes con `{detail}` guarda una nota privada. POST /team/projects/:ref/events con `{phase,title,detail,nextStep,product?,approval?,cycle?}` publica un avance visible para el cliente. Fases en orden desde 1 hasta 6 — Descubrimiento, Cimientos, El núcleo, Ciclo de lanzamiento, Entrega y Operación. Ecommerce agrupa las fases 3 y 4 en su vista pública.
 
 ### Pruebas del equipo
@@ -250,11 +250,12 @@ En un entorno Docker desechable con MAIL_TRANSPORT=test y las URL de prueba HTTP
 
 ## Descubrimiento
 
-Aplicar la migración 005 antes de desplegar el frontend. Reutiliza PANEL_URL, el transporte y el worker de órdenes. Las reuniones anteriores permanecen internas hasta que el equipo programe la reunión desde la orden con un responsable y un enlace de Google Meet.
+Aplicar la migración 005 antes de desplegar el frontend. Reutiliza PANEL_URL, el transporte y el worker de órdenes. Las reuniones anteriores permanecen internas hasta que el equipo programe la reunión desde el proyecto con un responsable y un enlace de Google Meet.
 
 La orden conserva sus condiciones originales. El resumen cubre objetivo, productos, dirección de la experiencia y materiales pendientes. Las ampliaciones de alcance se gestionan aparte.
 
-- POST /team/projects/:ref/discovery permite schedule (at ISO, zone IANA, meet), cancel, complete, draft y publish (objective, products, direction y materials opcional). El borrador privado admite datos parciales. Al publicar, se guarda la revisión en el historial y se notifica al cliente salvo notify=false.
+- POST /team/projects/:ref/discovery permite schedule (at ISO, zone IANA, meet y assigneeId opcional si ya hay responsable), cancel, complete, draft y publish (objective, products, direction y materials opcional). El borrador privado admite datos parciales. Al publicar, se guarda la revisión en el historial y se notifica al cliente salvo notify=false.
 - POST /projects/:ref/discovery permite al titular de la sesión del proyecto solicitar reprogramación (request con message), pedir correcciones (correct con message) o confirmar los acuerdos publicados (confirm). Confirmar no cobra ni activa el servicio.
-- Un administrador verifica el pago por fuera del portal y usa activate con paymentVerified=true. Queda constancia en la auditoría interna. Esta operación acepta la orden, activa el servicio e inicia Cimientos en una sola transacción. No se procesa dinero ni se verifica con un banco.
-- Enviar action y version actual de discovery (0 al inicio). Ante 409 recargar el proyecto. El flujo guiado se inicia al programar la reunión. Los proyectos sin discovery conservan el seguimiento manual anterior.
+- Un administrador verifica el pago por fuera del portal y usa POST /team/orders/:ref/activate con version, paymentVerified=true y notify opcional. Queda constancia en la auditoría interna. Esta operación acepta la orden, activa el servicio e inicia Cimientos en una sola transacción. No se procesa dinero ni se verifica con un banco.
+- Enviar action y version actual de discovery (0 al inicio). Ante 409 recargar el proyecto. El flujo guiado se inicia al crear la orden con estado pending y versión 0. Los proyectos históricos sin discovery conservan el seguimiento manual anterior. Mientras haya una cita programada se cambia el anfitrión al reprogramar.
+- Los listados devuelven discoveryState, rescheduleRequested y commercialStatus. El filtro commercial admite new, following, payment, accepted y declined. payment identifica acuerdos confirmados pendientes de activación y excluye órdenes descartadas. El filtro anterior status sigue consultando el estado persistido. No se requiere una migración adicional.

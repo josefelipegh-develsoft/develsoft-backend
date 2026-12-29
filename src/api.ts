@@ -170,8 +170,16 @@ class Api {
         }
         row = (
           await c.query(
-            "INSERT INTO orders(ref,key,fingerprint,email,terms,summary) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
-            [ref, k, fingerprint, email, terms, snapshot],
+            "INSERT INTO orders(ref,key,fingerprint,email,terms,summary,discovery) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+            [
+              ref,
+              k,
+              fingerprint,
+              email,
+              terms,
+              snapshot,
+              { state: "pending", version: 0 },
+            ],
           )
         ).rows[0];
         await c.query(
