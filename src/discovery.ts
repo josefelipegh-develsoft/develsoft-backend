@@ -7,6 +7,7 @@ import {
 import { tx, mail, env, token } from "./db";
 import { audit } from "./audit";
 import { discoveryEmail } from "./order-emails";
+import isUUID from "validator/lib/isUUID";
 import { stages } from "./stages";
 
 function invalid(): never {
@@ -78,12 +79,22 @@ export async function discovery(ref: string, b: any, editor?: Editor) {
     let title: string,
       nextStep: string,
       detail = "",
-      at = o.meeting_at;
+      at = o.meeting_at,
+      assignee = o.assignee;
     switch (op) {
       case "schedule": {
         requireState("pending", "scheduled");
         const date = new Date(value(b.at, 40));
-        if (!(date.getTime() > Date.now()) || !p.assignee) invalid();
+        if (!(date.getTime() > Date.now())) invalid();
+        if (b.assigneeId !== undefined) assignee = b.assigneeId;
+        if (typeof assignee !== "string" || !isUUID(assignee)) invalid();
+        const {
+          rows: [host],
+        } = await c.query(
+          "SELECT name FROM team_members WHERE id=$1 AND active AND role!='viewer' FOR SHARE",
+          [assignee],
+        );
+        if (!host) invalid();
         const zone = value(b.zone, 80);
         try {
           detail =
@@ -105,7 +116,7 @@ export async function discovery(ref: string, b: any, editor?: Editor) {
           at,
           zone,
           meet: meetingLink(b.meet),
-          host: p.assignee,
+          host: host.name,
           request: null,
         });
         nextStep = "Asistir a la reunión";
@@ -214,8 +225,8 @@ export async function discovery(ref: string, b: any, editor?: Editor) {
           ? "following"
           : o.commercial_status;
     await c.query(
-      "UPDATE orders SET discovery=$2,meeting_at=$3,commercial_status=$4,updated_at=now() WHERE ref=$1",
-      [ref, d, at, status],
+      "UPDATE orders SET discovery=$2,meeting_at=$3,commercial_status=$4,assignee=$5,updated_at=now() WHERE ref=$1",
+      [ref, d, at, status, assignee],
     );
     const event = {
       stage: stages[phase - 1],
@@ -239,7 +250,12 @@ export async function discovery(ref: string, b: any, editor?: Editor) {
     if (author)
       await audit(c, "project.published", {
         ref,
-        details: { phase, status: op, visible: true },
+        details: {
+          phase,
+          status: op,
+          visible: true,
+          assigneeId: op === "schedule" ? assignee : undefined,
+        },
       });
     if (author && op !== "complete" && b.notify !== false) {
       const href =

@@ -118,15 +118,64 @@ await api(o, 400, admin, { conditions: {} }, "PATCH");
 await api(o, 400, admin, { assigneeId: v.member.id }, "PATCH");
 await api(p, 400, member, { completedUnits: 6 }, "PATCH");
 const meetingAt = new Date(Date.now() + 3600000).toISOString();
-const updated = await api(
-  o,
-  200,
-  member,
-  { clientName: "Casa Luma", meetingAt, assigneeId: m.member.id },
-  "PATCH",
-);
+await api(o, 400, admin, { status: "accepted" }, "PATCH");
+await api(o, 400, member, { meetingAt }, "PATCH");
+await api(o, 200, member, { clientName: "Casa Luma" }, "PATCH");
+const schedule = {
+  action: "schedule",
+  version: 0,
+  at: meetingAt,
+  zone: "America/Caracas",
+  meet: "https://meet.google.com/abc-defg-hij",
+  notify: false,
+};
+await api(p + "/discovery", 400, member, {
+  ...schedule,
+  assigneeId: v.member.id,
+});
+const updated = await api(p + "/discovery", 201, member, {
+  ...schedule,
+  assigneeId: m.member.id,
+});
 assert.equal(updated.status, "following");
-await api(o, 200, admin, { status: "accepted" }, "PATCH");
+assert.equal(updated.discovery.host, m.member.name);
+assert.equal(updated.assigneeId, m.member.id);
+assert(
+  (await api("team/dashboard", 200, member)).agenda.some(
+    (x) => x.reference === ref,
+  ),
+);
+await api(p, 400, member, { assigneeId: a.member.id }, "PATCH");
+await api(p + "/discovery", 201, member, { action: "complete", version: 1 });
+await api(p + "/discovery", 201, member, {
+  action: "publish",
+  version: 2,
+  objective: "Objetivo",
+  direction: "Diseño",
+  products: "Café",
+  notify: false,
+});
+const activate = { version: 4, paymentVerified: true, notify: false };
+await api(o + "/activate", 409, admin, activate);
+await api("projects/" + ref + "/discovery", 201, client, {
+  action: "confirm",
+  version: 3,
+});
+const payments = "team/orders?q=" + ref + "&commercial=payment";
+assert.equal(
+  (await api(payments, 200, member)).items[0].commercialStatus,
+  "payment",
+);
+assert.equal(
+  (await api("team/orders?q=" + ref + "&commercial=following", 200, member))
+    .total,
+  0,
+);
+await api(o + "/activate", 403, member, activate);
+await api(o + "/activate", 400, admin, { ...activate, paymentVerified: false });
+assert.equal((await api(o + "/activate", 201, admin, activate)).phase, 2);
+await api(o + "/activate", 409, admin, activate);
+assert.equal((await api(payments, 200, member)).total, 0);
 await api(
   p,
   200,
@@ -165,7 +214,7 @@ assert.equal(
   0,
 );
 const d = await api("team/dashboard", 200, member);
-assert(d.agenda.some((x) => x.reference === ref));
+assert(!d.agenda.some((x) => x.reference === ref));
 assert(d.activeProjects > 0 && d.pendingReviews > 0);
 const detail = await api(p, 200, member);
 assert(
@@ -185,6 +234,9 @@ assert.equal(
   pro.reference,
 );
 const proPath = "team/projects/" + pro.reference;
+await api(proPath + "/events", 400, member, event);
+// Simular un proyecto histórico anterior a Descubrimiento.
+sql(`UPDATE orders SET discovery=NULL WHERE ref='${pro.reference}'`);
 await api(proPath, 400, member, { completedUnits: 10 }, "PATCH");
 await api(proPath + "/events", 400, member, { ...event, cycle: 2 });
 assert.equal(
@@ -193,7 +245,7 @@ assert.equal(
 );
 assert.equal((await api(proPath, 200, member)).phase, 4);
 
-assert.equal(portal.history.length, 2);
+assert.equal(portal.history.length, 7);
 assert.doesNotMatch(
   JSON.stringify(portal),
   /privad|Casa Luma|password|assignee/,
@@ -212,15 +264,20 @@ assert.deepEqual(
     "project.published",
     "project.note_added",
     "order.updated",
-    "order.updated",
+    "project.published",
+    "project.payment_verified",
+    "project.client_response",
+    "project.published",
+    "project.published",
+    "project.published",
     "order.updated",
   ],
 );
 assert.equal(changes[0].details.phase, 4);
 assert.equal(changes[0].actorId, m.member.id);
 assert.equal(changes[2].details.units, 3);
-assert.equal(changes[3].details.status, "accepted");
-assert.equal(changes[4].details.assigneeId, m.member.id);
+assert.equal(changes[3].details.status, "activate");
+assert.equal(changes[8].details.assigneeId, m.member.id);
 assert.equal(
   (await activity("ref=" + pro.reference + "&action=order.created")).length,
   1,

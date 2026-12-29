@@ -22,6 +22,12 @@ import isISO8601 from "validator/lib/isISO8601";
 import { stages } from "./stages";
 
 const statuses = ["new", "following", "accepted", "declined"];
+// Solo proyecciones de estado. El borrador y el enlace de reunión quedan en el detalle.
+const overview = `(SELECT p.*, o.discovery->>'state' AS "discoveryState",
+ (o.discovery->>'request' IS NOT NULL) AS "rescheduleRequested",
+ CASE WHEN p.status!='declined' AND o.discovery->>'state'='confirmed'
+ THEN 'payment' ELSE p.status END AS "commercialStatus"
+ FROM team_projects p JOIN orders o ON o.ref=p.reference)`;
 function invalid(): never {
   throw new BadRequestException();
 }
@@ -130,9 +136,10 @@ export class Team {
       db.query(`SELECT count(*) FILTER (WHERE status='new')::int AS "newOrders",
  count(*) FILTER (WHERE status='accepted')::int AS "activeProjects",
  count(*) FILTER (WHERE "reviewPending" AND status!='declined')::int AS "pendingReviews" FROM team_projects`),
-      db.query(`SELECT p.* FROM team_projects p WHERE status!='declined' AND
- ("reviewPending" OR status='new' OR
- EXISTS(SELECT 1 FROM orders o WHERE o.ref=p.reference AND (o.discovery->>'state' IN ('completed','confirmed','corrections') OR o.discovery->>'request' IS NOT NULL OR (o.meeting_at IS NULL AND status='following' AND (o.discovery IS NULL OR o.discovery->>'state'='pending')))))
+      db.query(`SELECT * FROM ${overview} AS overview WHERE status!='declined' AND
+ ("reviewPending" OR status='new' OR "discoveryState" IN ('completed','confirmed','corrections')
+ OR "rescheduleRequested" OR (phase=1 AND "meetingAt" IS NULL AND status='following'
+ AND ("discoveryState" IS NULL OR "discoveryState"='pending')))
  ORDER BY "reviewPending" DESC,created,reference LIMIT 20`),
       db.query(
         `SELECT reference,"clientName",email,assignee,"meetingAt" FROM team_projects WHERE
@@ -167,6 +174,10 @@ export class Team {
       if (!statuses.includes(q.status)) invalid();
       add("status=?", q.status);
     }
+    if (q.commercial !== undefined) {
+      if (![...statuses, "payment"].includes(q.commercial)) invalid();
+      add('"commercialStatus"=?', q.commercial);
+    }
     if (q.plan !== undefined) add("conditions->>'id'=?", text(q.plan, 40));
     if (q.phase !== undefined) add("phase=?", pageNumber(q.phase, 1, 6));
     if (q.assignee !== undefined) {
@@ -183,7 +194,7 @@ export class Team {
     }
     const filter = where.length ? "WHERE " + where.join(" AND ") : "";
     const result = await db.query(
-      `WITH filtered AS (SELECT p.* FROM team_projects p ${filter}),
+      `WITH filtered AS (SELECT p.* FROM ${overview} p ${filter}),
  selected AS (SELECT * FROM filtered ORDER BY "updatedAt" DESC,reference LIMIT $${args.length + 1} OFFSET $${args.length + 2})
  SELECT (SELECT count(*)::int FROM filtered) AS total,
  COALESCE(json_agg(selected ORDER BY "updatedAt" DESC,reference),'[]') AS items FROM selected`,
@@ -204,6 +215,18 @@ export class Team {
     );
     if (!result.rowCount) throw new NotFoundException();
     return result.rows[0];
+  }
+
+  @Post("orders/:ref/activate")
+  @UseGuards(EditorGuard)
+  async activate(
+    @Param("ref", ParseUUIDPipe) ref: string,
+    @Body() b: any,
+    @Req() req: TeamRequest,
+  ) {
+    only(b, ["version", "paymentVerified", "notify"]);
+    await discovery(ref, { ...b, action: "activate" }, req.member);
+    return this.detail(ref);
   }
 
   @Post("projects/:ref/discovery")
@@ -236,7 +259,7 @@ export class Team {
       const {
         rows: [order],
       } = await c.query(
-        "SELECT terms,discovery,commercial_status FROM orders WHERE ref=$1 FOR UPDATE",
+        "SELECT terms,discovery,commercial_status,assignee FROM orders WHERE ref=$1 FOR UPDATE",
         [ref],
       );
       if (!order) throw new NotFoundException();
@@ -255,6 +278,12 @@ export class Team {
             ).rowCount)
         )
           invalid();
+        // El anfitrión anunciado al cliente solo cambia al reprogramar.
+        if (
+          order.discovery?.state === "scheduled" &&
+          b.assigneeId !== order.assignee
+        )
+          invalid();
         changes.assignee = b.assigneeId;
       }
       if ("meetingAt" in b) {
@@ -266,18 +295,18 @@ export class Team {
       if ("status" in b) {
         if (!statuses.includes(b.status)) invalid();
         if (
-          order.discovery &&
-          b.status !== order.commercial_status &&
-          (b.status === "accepted" || order.discovery.state === "started")
-        )
-          invalid();
-        if (
           req.member.role !== "admin" &&
           [order.commercial_status, b.status].some((s) =>
             ["accepted", "declined"].includes(s),
           )
         )
           throw new ForbiddenException();
+        if (
+          order.discovery &&
+          b.status !== order.commercial_status &&
+          (b.status === "accepted" || order.discovery.state === "started")
+        )
+          invalid();
         changes.commercial_status = b.status;
       }
       if ("reviewPending" in b) {
