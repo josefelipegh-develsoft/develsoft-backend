@@ -17,7 +17,7 @@ function value(s: unknown, max = 3000) {
     invalid();
   return s.trim();
 }
-function link(raw: unknown, meet = false) {
+function meetingLink(raw: unknown) {
   const s = value(raw, 2048);
   if (!URL.canParse(s)) invalid();
   const u = new URL(s);
@@ -25,16 +25,34 @@ function link(raw: unknown, meet = false) {
     u.protocol !== "https:" ||
     u.username ||
     u.password ||
-    (meet && u.hostname !== "meet.google.com")
+    u.hostname !== "meet.google.com"
   )
     invalid();
   return u.href;
 }
-export async function discovery(ref: string, b: any, author?: string) {
+type Editor = { id: string; role: string };
+const clientActions = ["confirm", "correct", "request"];
+function agreements(b: any, partial: boolean) {
+  const field = (input: unknown, limit: number, optional = false) => {
+    if ((partial || optional) && (input === undefined || input === ""))
+      return "";
+    return value(input, limit);
+  };
+  const result = {
+    objective: field(b.objective, 1200),
+    products: field(b.products, 1200),
+    direction: field(b.direction, 2000),
+    materials: field(b.materials, 1200, true),
+  };
+  if (!Object.values(result).some(Boolean)) invalid();
+  return result;
+}
+export async function discovery(ref: string, b: any, editor?: Editor) {
+  const author = editor?.id;
   const op = value(b?.action, 30);
-  if (!author && !["approve", "changes", "request"].includes(op))
-    throw new ForbiddenException();
-  if (author && ["approve", "changes", "request"].includes(op))
+  if (!author && !clientActions.includes(op)) throw new ForbiddenException();
+  if (author && clientActions.includes(op)) throw new ForbiddenException();
+  if (op === "activate" && editor?.role !== "admin")
     throw new ForbiddenException();
   return tx(async (c) => {
     const {
@@ -86,7 +104,7 @@ export async function discovery(ref: string, b: any, author?: string) {
           state: "scheduled",
           at,
           zone,
-          meet: link(b.meet, true),
+          meet: meetingLink(b.meet),
           host: p.assignee,
           request: null,
         });
@@ -105,6 +123,7 @@ export async function discovery(ref: string, b: any, author?: string) {
         Object.assign(d, {
           state: "pending",
           meet: null,
+          host: null,
           at: null,
           request: null,
         });
@@ -121,15 +140,13 @@ export async function discovery(ref: string, b: any, author?: string) {
         d.state = "completed";
         d.request = null;
         d.meet = null;
+        at = null;
         title = "Reunión realizada";
-        nextStep = "Preparar la propuesta";
+        nextStep = "Preparar los acuerdos de implementación";
         break;
       case "draft":
-        requireState("completed", "changes");
-        d.draft = {
-          proposal: value(b.proposal, 5000),
-          url: b.url ? link(b.url) : null,
-        };
+        requireState("completed", "corrections");
+        d.draft = agreements(b, true);
         d.version++;
         await c.query(
           "UPDATE orders SET discovery=$2,updated_at=now() WHERE ref=$1",
@@ -137,55 +154,65 @@ export async function discovery(ref: string, b: any, author?: string) {
         );
         await audit(c, "order.updated", {
           ref,
-          details: { fields: ["proposalDraft"] },
+          details: { fields: ["agreementsDraft"] },
         });
         return { version: d.version };
-      case "summary":
-        requireState("completed");
-        d.summary = value(b.summary);
-        title = "Resumen disponible";
-        nextStep = "Preparar la propuesta";
-        break;
-      case "send":
-        requireState("completed", "changes");
-        if (!d.summary) invalid();
+      case "publish":
+        requireState("completed", "corrections");
+        d.agreements = agreements(b, false);
         delete d.draft;
-        d.proposal = value(b.proposal, 5000);
-        d.url = b.url ? link(b.url) : null;
-        d.state = "proposal_sent";
-        d.feedback = null;
-        title = "Propuesta disponible";
-        nextStep = "Revisar la propuesta";
+        d.revision = (d.revision ?? 0) + 1;
+        d.state = "review";
+        delete d.feedback;
+        title =
+          d.revision === 1 ? "Acuerdos disponibles" : "Acuerdos actualizados";
+        detail =
+          "Revisa el resumen de Descubrimiento en tu portal. Las condiciones de tu orden se mantienen.";
+        nextStep = "Confirmar los acuerdos o solicitar correcciones";
         break;
-      case "changes":
-        requireState("proposal_sent");
+      case "correct":
+        requireState("review");
         d.feedback = value(b.message, 1000);
-        d.state = "changes";
-        title = "Ajustes solicitados";
-        nextStep = "Preparar una nueva versión";
+        d.state = "corrections";
+        title = "Correcciones solicitadas";
+        detail = d.feedback;
+        nextStep = "Actualizar los acuerdos";
         break;
-      case "approve":
-        requireState("proposal_sent");
-        d.state = "approved";
-        d.approvedAt = new Date();
-        title = "Propuesta aprobada";
-        nextStep = "Iniciar Cimientos";
+      case "confirm":
+        requireState("review");
+        d.state = "confirmed";
+        d.confirmedAt = new Date();
+        title = "Acuerdos confirmados";
+        detail =
+          "Pendiente de activación por Develsoft. Esta confirmación no genera ningún cobro.";
+        nextStep = "Verificar el pago y activar el servicio";
         break;
-      case "start":
-        requireState("approved");
+      case "activate":
+        requireState("confirmed");
+        if (b.paymentVerified !== true || !p.assignee) invalid();
         d.state = "started";
-        title = "Comenzamos Cimientos";
-        nextStep = "Definir el alcance del proyecto";
+        d.activatedAt = new Date();
+        d.host = p.assignee;
+        title = "Servicio activado";
+        detail =
+          "Comenzamos la etapa de Cimientos con los acuerdos confirmados.";
+        nextStep = "Definir la narrativa y los lineamientos visuales";
+        await audit(c, "project.payment_verified", {
+          ref,
+          details: { status: "verified", visible: false },
+        });
         break;
       default:
         invalid();
     }
     d.version++;
-    const phase = op === "start" ? 2 : 1;
+    const phase = op === "activate" ? 2 : 1;
     const status =
-      op === "schedule" && o.commercial_status === "new"
-        ? "following"
-        : o.commercial_status;
+      op === "activate"
+        ? "accepted"
+        : op === "schedule" && o.commercial_status === "new"
+          ? "following"
+          : o.commercial_status;
     await c.query(
       "UPDATE orders SET discovery=$2,meeting_at=$3,commercial_status=$4,updated_at=now() WHERE ref=$1",
       [ref, d, at, status],
@@ -197,8 +224,8 @@ export async function discovery(ref: string, b: any, author?: string) {
       nextStep,
       actor: author ? "Develsoft" : "Cliente",
       version: d.version,
-      ...(op === "send" ? { proposal: d.proposal, url: d.url } : {}),
-      ...(op === "changes" ? { feedback: d.feedback } : {}),
+      revision: d.revision,
+      ...(op === "publish" ? { agreements: d.agreements } : {}),
     };
     await c.query(
       "INSERT INTO events(ref,visible,author_id,data,team_phase) VALUES($1,true,$2,$3,$4)",

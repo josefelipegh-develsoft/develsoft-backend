@@ -131,7 +131,8 @@ export class Team {
  count(*) FILTER (WHERE status='accepted')::int AS "activeProjects",
  count(*) FILTER (WHERE "reviewPending" AND status!='declined')::int AS "pendingReviews" FROM team_projects`),
       db.query(`SELECT p.* FROM team_projects p WHERE status!='declined' AND
- ("reviewPending" OR status='new' OR ("meetingAt" IS NULL AND status='following'))
+ ("reviewPending" OR status='new' OR
+ EXISTS(SELECT 1 FROM orders o WHERE o.ref=p.reference AND (o.discovery->>'state' IN ('completed','confirmed','corrections') OR o.discovery->>'request' IS NOT NULL OR (o.meeting_at IS NULL AND status='following' AND (o.discovery IS NULL OR o.discovery->>'state'='pending')))))
  ORDER BY "reviewPending" DESC,created,reference LIMIT 20`),
       db.query(
         `SELECT reference,"clientName",email,assignee,"meetingAt" FROM team_projects WHERE
@@ -212,7 +213,7 @@ export class Team {
     @Body() b: any,
     @Req() req: TeamRequest,
   ) {
-    await discovery(ref, b, req.member.id);
+    await discovery(ref, b, req.member);
     return this.detail(ref);
   }
   @Patch(["orders/:ref", "projects/:ref"])
@@ -264,6 +265,12 @@ export class Team {
       }
       if ("status" in b) {
         if (!statuses.includes(b.status)) invalid();
+        if (
+          order.discovery &&
+          b.status !== order.commercial_status &&
+          (b.status === "accepted" || order.discovery.state === "started")
+        )
+          invalid();
         if (
           req.member.role !== "admin" &&
           [order.commercial_status, b.status].some((s) =>
@@ -391,8 +398,7 @@ export class Team {
       if (
         visible &&
         order.discovery &&
-        order.discovery.state !== "started" &&
-        phase !== 1
+        (order.discovery.state !== "started" || phase === 1)
       )
         invalid();
       // Ecommerce comparte una sola etapa pública para las fases internas 3 y 4.

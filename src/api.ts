@@ -357,8 +357,7 @@ class Api {
         );
         if (
           locked.discovery &&
-          locked.discovery.state !== "started" &&
-          stage !== stages[0]
+          (locked.discovery.state !== "started" || stage === stages[0])
         )
           bad();
       }
